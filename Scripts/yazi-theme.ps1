@@ -3,12 +3,14 @@ function yazi-theme {
     .SYNOPSIS
     管理 Yazi 主题，查看亮色与暗色模式的配置，更新主题和插件。
     .DESCRIPTION
-    yazi-theme [list]           列出已安装的主题（默认操作）
-    yazi-theme current          分别查看 light 和 dark 的主题设置
-    yazi-theme use <主题名>     设置 [flavor].dark，保留 light，例如 yazi-theme use dracula
-    yazi-theme install          按 package.toml 恢复主题和插件，无清单时安装三个常用主题
-    yazi-theme update           运行 ya pkg upgrade，更新主题和插件
-    yazi-theme -h 或 --help     显示此帮助
+    yazi-theme [list]               列出已安装的主题（默认操作）
+    yazi-theme current              分别查看 light 和 dark 的主题设置
+    yazi-theme use <主题名>         同时设置亮色和暗色模式
+    yazi-theme use <主题名> -light  只设置亮色模式，例如 yazi-theme use catppuccin-latte -light
+    yazi-theme use <主题名> -dark   只设置暗色模式，例如 yazi-theme use catppuccin-mocha -dark
+    yazi-theme install              按 package.toml 恢复主题和插件，无清单时安装四个常用主题
+    yazi-theme update               运行 ya pkg upgrade，更新主题和插件
+    yazi-theme -h 或 --help         显示此帮助
 
     安装、切换和更新支持 -WhatIf 预览、-Confirm 确认。
     #>
@@ -17,6 +19,8 @@ function yazi-theme {
         [ValidateSet('list', 'current', 'use', 'install', 'update', '--help')]
         [string]$Action = 'list',
         [string]$Name,
+        [switch]$light,
+        [switch]$dark,
         [Alias('h')][switch]$Help
     )
 
@@ -25,6 +29,8 @@ function yazi-theme {
         return
     }
 
+    if ($light -and $dark) { throw '同时设置两种模式时，请省略 -light 和 -dark。' }
+    if (($light -or $dark) -and $Action -ne 'use') { throw '-light 和 -dark 仅适用于 yazi-theme use。' }
     if ($Action -eq 'use' -and [string]::IsNullOrWhiteSpace($Name)) { throw '请指定主题，例如 yazi-theme use dracula。' }
     if ($Action -ne 'use' -and $PSBoundParameters.ContainsKey('Name')) { throw '切换主题请使用 yazi-theme use <主题名>。' }
 
@@ -68,7 +74,13 @@ function yazi-theme {
             $pkgArgs = @('install')
         } else {
             # 仅在没有清单的新配置目录中使用这组默认主题。
-            $pkgArgs = @('add', 'yazi-rs/flavors:catppuccin-mocha', 'yazi-rs/flavors:dracula', 'melindachang/kanagawa-paper')
+            $pkgArgs = @(
+                'add'
+                'yazi-rs/flavors:catppuccin-latte'
+                'yazi-rs/flavors:catppuccin-mocha'
+                'yazi-rs/flavors:dracula'
+                'melindachang/kanagawa-paper'
+            )
         }
         if (-not $PSCmdlet.ShouldProcess($dir, "运行 ya pkg $pkgArgs")) { return }
         if ($Action -eq 'install') { $null = [IO.Directory]::CreateDirectory($dir) }
@@ -112,7 +124,6 @@ function yazi-theme {
             }
         } elseif ($insertAt -ge 0 -and $token.Groups['key'].Success) {
             $key = $token.Groups['key'].Value.Trim([char[]]@('"', "'"))
-            if ($Action -eq 'use' -and $key -eq 'light') { continue }
             if ($settings.ContainsKey($key)) { throw "theme.toml 的 [flavor] 中有重复的 $key 设置。" }
             $quoted = [regex]'\G(?:"(?:\\[^\r\n]|[^"\\\r\n])*"|''[^''\r\n]*'')(?=[ \t]*(?:#[^\r\n]*)?(?:\r?\n|\z))'
             $match = $quoted.Match($text, $token.Index + $token.Length)
@@ -132,25 +143,39 @@ function yazi-theme {
             elseif ($selected -notin $names) { $selected += '（未安装）' }
             "$key = $selected"
         }
-        if ($names.Count -and (-not $settings.ContainsKey('dark') -or -not $settings.dark.Name)) { Write-Host '运行 yazi-theme use <主题名> 选择主题。' }
+        if ($names.Count -and -not $settings.Count) { Write-Host '运行 yazi-theme use <主题名> 选择主题。' }
         return
     }
 
-    # use 仍只写入 dark。配置键不能用来判断主题本身的配色。
-    $value = if ($settings.ContainsKey('dark')) { $settings.dark.Match }
-    if ($value -and $settings.dark.Name -ceq $installed) { Write-Host "Yazi 主题已经是 $installed。"; return }
-    if (-not $PSCmdlet.ShouldProcess($path, "将 Yazi 主题设为 $installed（[flavor].dark）")) { return }
+    # 默认同时设置两种模式，传入开关时保留另一种模式的原始配置。
+    $keys = if ($light) { 'light' } elseif ($dark) { 'dark' } else { 'light', 'dark' }
+    $mode = if ($light) { '亮色模式' } elseif ($dark) { '暗色模式' } else { '亮色和暗色模式' }
+    $changed = @($keys | Where-Object { -not $settings.ContainsKey($_) -or $settings[$_].Name -cne $installed })
+    if (-not $changed.Count) { Write-Host "Yazi ${mode}的主题已经是 $installed。"; return }
+    if (-not $PSCmdlet.ShouldProcess($path, "将 Yazi ${mode}的主题设为 $installed")) { return }
 
     $nl = if ($text.Contains("`r`n")) { "`r`n" } else { "`n" }
     $nameText = ConvertTo-Json -InputObject $installed -Compress
-    if ($value) {
+
+    # 从后往前替换已有值，避免长度变化使另一个值的位置偏移。最后一次性插入缺失的键。
+    $values = foreach ($key in $changed) {
+        if ($settings.ContainsKey($key)) { $settings[$key].Match }
+    }
+    foreach ($value in ($values | Sort-Object Index -Descending)) {
         $text = $text.Remove($value.Index, $value.Length).Insert($value.Index, $nameText)
-    } elseif ($insertAt -ge 0) {
-        $line = if ($text[$insertAt - 1] -eq "`n") { "dark = $nameText$nl" } else { "${nl}dark = $nameText" }
-        $text = $text.Insert($insertAt, $line)
-    } else {
-        if ($text -and -not $text.EndsWith("`n")) { $text += $nl }
-        $text += "[flavor]${nl}dark = $nameText$nl"
+    }
+    $lines = foreach ($key in $changed) {
+        if (-not $settings.ContainsKey($key)) { "$key = $nameText" }
+    }
+    if ($lines) {
+        $block = $lines -join $nl
+        if ($insertAt -lt 0) {
+            if ($text -and -not $text.EndsWith("`n")) { $text += $nl }
+            $text += "[flavor]${nl}$block$nl"
+        } else {
+            $block = if ($text[$insertAt - 1] -eq "`n") { "$block$nl" } else { "$nl$block" }
+            $text = $text.Insert($insertAt, $block)
+        }
     }
 
     # 写入同目录的临时文件。若原文件被修改或新建，不覆盖其他编辑。
@@ -161,6 +186,6 @@ function yazi-theme {
             throw 'theme.toml 在读取后已被修改，请重试。'
         }
         [IO.File]::Move($tmp, $path, $exists)
-        Write-Host "Yazi 主题已设为 $installed。"
+        Write-Host "Yazi ${mode}的主题已设为 $installed。"
     } finally { [IO.File]::Delete($tmp) }
 }

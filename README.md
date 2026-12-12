@@ -20,6 +20,26 @@ Update-Profile -Source $repo -Confirm
 
 重新打开终端。需要下载主题时可执行 `eza-theme install` 和 `yazi-theme install`。
 
+## Yazi 主题
+
+```powershell
+yazi-theme install                            # 有 package.toml 时按清单恢复，无清单时安装四个常用主题
+yazi-theme list                               # 列出已安装主题
+yazi-theme current                            # 分别显示 light 和 dark
+yazi-theme use dracula                        # 同时设置两种模式
+yazi-theme use catppuccin-latte -light        # 只设置亮色模式
+yazi-theme use catppuccin-mocha -dark         # 只设置暗色模式
+yazi-theme use dracula -dark -WhatIf          # 预览写入
+```
+
+可用一次 `ya pkg add` 批量添加不同作者的主题。例如在尚未安装这些包的环境中运行以下命令。
+
+```powershell
+ya pkg add yazi-rs/flavors:catppuccin-latte melindachang/kanagawa-paper
+```
+
+安装记录保存在 `$env:YAZI_CONFIG_HOME\package.toml`。换电脑时复制这份清单后运行 `yazi-theme install`，也可以复制 `theme.toml` 保留明暗选择。两份文件都不随 `Update-Profile` 同步。
+
 ## 更新
 
 ```powershell
