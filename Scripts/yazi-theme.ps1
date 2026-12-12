@@ -8,7 +8,7 @@ function yazi-theme {
     yazi-theme use <主题名>         同时设置亮色和暗色模式
     yazi-theme use <主题名> -light  只设置亮色模式，例如 yazi-theme use catppuccin-latte -light
     yazi-theme use <主题名> -dark   只设置暗色模式，例如 yazi-theme use catppuccin-mocha -dark
-    yazi-theme install              按 package.toml 恢复主题和插件，无清单时安装四个常用主题
+    yazi-theme install              按本机或内置清单安装，首次默认使用 Catppuccin Mocha
     yazi-theme update               运行 ya pkg upgrade，更新主题和插件
     yazi-theme -h 或 --help         显示此帮助
 
@@ -57,44 +57,83 @@ function yazi-theme {
         if (-not $installed) { throw "未安装主题 '$Name'。运行 yazi-theme list 查看可用主题。" }
     }
 
-    if ($Action -in 'install', 'update') {
-        $hasManifest = [IO.File]::Exists($manifest)
-        if ($Action -eq 'update') {
-            # 空配置不调用 ya。只有插件的配置仍允许升级插件。
-            if (-not $names.Count) {
-                Write-Warning $hint
-                if (-not $hasManifest -or -not [IO.Directory]::Exists("$dir\plugins")) { return }
-            }
-            if (-not $hasManifest) {
-                Write-Warning '未找到 package.toml，无法升级手动安装的主题。可运行 yazi-theme install 安装托管主题。'
-                return
-            }
-            $pkgArgs = @('upgrade')
-        } elseif ($hasManifest) {
-            $pkgArgs = @('install')
-        } else {
-            # 仅在没有清单的新配置目录中使用这组默认主题。
-            $pkgArgs = @(
-                'add'
-                'yazi-rs/flavors:catppuccin-latte'
-                'yazi-rs/flavors:catppuccin-mocha'
-                'yazi-rs/flavors:dracula'
-                'melindachang/kanagawa-paper'
-            )
+    if ($Action -eq 'update') {
+        # 空配置不调用 ya。只有插件的配置仍允许升级插件。
+        if (-not $names.Count) {
+            Write-Warning $hint
+            if (-not [IO.File]::Exists($manifest) -or -not [IO.Directory]::Exists("$dir\plugins")) { return }
         }
-        if (-not $PSCmdlet.ShouldProcess($dir, "运行 ya pkg $pkgArgs")) { return }
-        if ($Action -eq 'install') { $null = [IO.Directory]::CreateDirectory($dir) }
-        ya.exe pkg @pkgArgs
-        if ($LASTEXITCODE) { throw "ya pkg $($pkgArgs[0]) 失败，请查看上方的输出。" }
-        if ($Action -eq 'update') { Write-Host 'Yazi 主题和插件更新检查已完成。' }
-        elseif (-not (Get-YaziThemeNames)) {
+        if (-not [IO.File]::Exists($manifest)) {
+            Write-Warning '未找到 package.toml，无法升级手动安装的主题。可运行 yazi-theme install 安装托管主题。'
+            return
+        }
+        if (-not $PSCmdlet.ShouldProcess($dir, '运行 ya pkg upgrade')) { return }
+        ya.exe pkg upgrade
+        if ($LASTEXITCODE) { throw 'ya pkg upgrade 失败，请查看上方的输出。' }
+        Write-Host 'Yazi 主题和插件更新检查已完成。'
+        return
+    }
+
+    $path = Join-Path $dir 'theme.toml'
+    if ($Action -eq 'install') {
+        $defaultTheme = 'catppuccin-mocha'
+        $seed = -not [IO.File]::Exists($manifest)
+        $plan = if ($seed) { '从内置清单创建 package.toml 并运行 ya pkg install' } else { '按本机清单运行 ya pkg install' }
+        if (-not [IO.File]::Exists($path)) { $plan += "，若已安装 $defaultTheme 则默认用于明暗两种模式" }
+        if (-not $PSCmdlet.ShouldProcess($dir, $plan)) { return }
+
+        if ($seed) {
+            # 内置 package.toml 快照。仅首次初始化时写入，后续由 ya 管理本机版本。
+            $defaultPackage = @'
+[plugin]
+deps = []
+
+[[flavor.deps]]
+use = "yazi-rs/flavors:dracula"
+rev = "38c08d8"
+hash = "88bc2cd122a30d78cc1deae0282f4697"
+
+[[flavor.deps]]
+use = "melindachang/kanagawa-paper"
+rev = "bcd0298"
+hash = "3ef6aa5f92e3c029760c292dc3b80783"
+
+[[flavor.deps]]
+use = "yazi-rs/flavors:catppuccin-mocha"
+rev = "38c08d8"
+hash = "b4225f3c719c13f27fbd6b9df61df690"
+
+[[flavor.deps]]
+use = "yazi-rs/flavors:catppuccin-latte"
+rev = "38c08d8"
+hash = "ab42b43cfbe27b0899f155cff0e86b72"
+
+'@
+            $null = [IO.Directory]::CreateDirectory($dir)
+            $tmp = Join-Path $dir ([IO.Path]::GetRandomFileName())
+            try {
+                [IO.File]::WriteAllText($tmp, $defaultPackage)
+                [IO.File]::Move($tmp, $manifest)
+            } finally { [IO.File]::Delete($tmp) }
+        }
+
+        ya.exe pkg install
+        if ($LASTEXITCODE) { throw 'ya pkg install 失败，请检查上方输出后重新运行 yazi-theme install。' }
+        $names = @(Get-YaziThemeNames)
+        if (-not $names.Count) {
             Write-Warning '未检测到可用主题。可运行 ya pkg add yazi-rs/flavors:dracula 添加主题。'
-        } else { Write-Host '安装完成。运行 yazi-theme list 查看主题。' }
+            return
+        }
+
+        # 仅为尚无主题配置的新环境设默认值，不改已有的明暗选择或自定义样式。
+        if (-not [IO.File]::Exists($path) -and $defaultTheme -in $names) {
+            yazi-theme use $defaultTheme -Confirm:$false
+        }
+        Write-Host '安装完成。运行 yazi-theme list 查看主题。'
         return
     }
 
     # 跟随符号链接，保留 UTF-8 BOM 和原换行风格。
-    $path = Join-Path $dir 'theme.toml'
     $item = Get-Item -LiteralPath $path -Force -ErrorAction Ignore
     if ($item -and $item.LinkType -eq 'SymbolicLink') { $path = $item.ResolveLinkTarget($true).FullName }
     $exists = [IO.File]::Exists($path)

@@ -23,7 +23,7 @@ Update-Profile -Source $repo -Confirm
 ## Yazi 主题
 
 ```powershell
-yazi-theme install                            # 有 package.toml 时按清单恢复，无清单时安装四个常用主题
+yazi-theme install                            # 优先按本机清单恢复，首次安装默认使用 Mocha
 yazi-theme list                               # 列出已安装主题
 yazi-theme current                            # 分别显示 light 和 dark
 yazi-theme use dracula                        # 同时设置两种模式
@@ -38,7 +38,9 @@ yazi-theme use dracula -dark -WhatIf          # 预览写入
 ya pkg add yazi-rs/flavors:catppuccin-latte melindachang/kanagawa-paper
 ```
 
-安装记录保存在 `$env:YAZI_CONFIG_HOME\package.toml`。换电脑时复制这份清单后运行 `yazi-theme install`，也可以复制 `theme.toml` 保留明暗选择。两份文件都不随 `Update-Profile` 同步。
+新电脑运行 `yazi-theme install` 即可初始化。缺少 `package.toml` 时，脚本从内置的 `$defaultPackage` 创建本机清单，按记录的版本安装 Catppuccin Mocha、Catppuccin Latte、Dracula 和 Kanagawa Paper。没有 `theme.toml` 且已安装 Mocha 时，亮色和暗色模式都默认使用 Mocha。
+
+已有的 `package.toml` 优先，已有的 `theme.toml` 保持不变。这两个文件留在 `$env:YAZI_CONFIG_HOME`，不随 `Update-Profile` 同步。本机通过 `ya pkg add` 新增的包或通过 `yazi-theme update` 升级的版本不会自动写回脚本。要调整新电脑的默认清单，更新 `Scripts/yazi-theme.ps1` 里的 `$defaultPackage` 即可。
 
 ## 更新
 
