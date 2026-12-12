@@ -71,22 +71,37 @@ function eza-theme {
         }
     }
 
-    if ($Action -eq 'list') {
-        Get-ThemeFiles | Select-Object -ExpandProperty BaseName | Sort-Object -Unique
-        return
-    }
-    if ($Action -eq 'use') {
-        $theme = Get-ThemeFiles | Where-Object BaseName -eq $Name | Select-Object -First 1
-        if (-not $theme) { throw "找不到主题 '$Name'。运行 eza-theme list 查看可用主题。" }
-        if ($PSCmdlet.ShouldProcess($file, "切换 eza 主题为 $($theme.BaseName)")) {
-            Set-ThemeLink $theme.FullName
-            Write-Host "eza 主题已切换为 $($theme.BaseName)。"
+    # 提示走警告流，list 的正常输出只包含主题名，供 Tab 补全使用。
+    $hint = '未找到已安装的 eza 主题。请先运行 eza-theme install。'
+    if ($Action -in 'list', 'use') {
+        $themes = @(Get-ThemeFiles)
+        if (-not $themes.Count) {
+            if ($Action -eq 'use') { throw $hint }
+            Write-Warning $hint
+            return
         }
-        return
+        if ($Action -eq 'list') {
+            return $themes | Select-Object -ExpandProperty BaseName | Sort-Object -Unique
+        }
     }
 
     $item = Get-Item -LiteralPath $file -Force -ErrorAction Ignore
     $target = Get-ThemeLink $item
+    if ($Action -eq 'use') {
+        $theme = $themes | Where-Object BaseName -eq $Name | Select-Object -First 1
+        if (-not $theme) { throw "找不到主题 '$Name'。运行 eza-theme list 查看可用主题。" }
+        # 只有链接目标相同时才跳过。普通副本即使内容相同也要改成链接，便于后续更新。
+        if ($target -eq $theme.FullName) {
+            Write-Host "eza 主题已经是 $($theme.BaseName)。"
+            return
+        }
+        if ($PSCmdlet.ShouldProcess($file, "将 eza 主题设为 $($theme.BaseName)")) {
+            Set-ThemeLink $theme.FullName
+            Write-Host "eza 主题已设为 $($theme.BaseName)。"
+        }
+        return
+    }
+
     if ($Action -in 'install', 'update') {
         $url = 'https://github.com/eza-community/eza-themes.git'
         if (-not (Test-Path -LiteralPath $repo)) {
@@ -94,6 +109,7 @@ function eza-theme {
             $null = [IO.Directory]::CreateDirectory($dir)
             git.exe clone -- $url $repo
             if ($LASTEXITCODE) { throw '无法克隆官方 eza 主题仓库。' }
+            Write-Host '安装完成。运行 eza-theme list 查看主题。'
             return
         }
         if (-not (Test-Path -LiteralPath "$repo\.git")) { throw "'$repo' 已存在但不是 Git 仓库，未做更改。" }
@@ -112,13 +128,13 @@ function eza-theme {
         if ($hardLink -and -not $target) { Write-Warning '无法识别硬链接来源，更新后可用 eza-theme use 重新选择。' }
         git.exe -C $repo pull --ff-only --no-rebase origin main
         if ($LASTEXITCODE) { throw '主题仓库更新失败，请查看 Git 错误。' }
-        if (-not $target) { return }
-        if (-not [IO.File]::Exists($target)) {
+        if ($target -and -not [IO.File]::Exists($target)) {
             Write-Warning '当前主题的源文件已改名或移除。请用 eza-theme list 查看可用主题。'
-        } elseif ($hardLink -and (Get-ThemeLink (Get-Item -LiteralPath $file -Force)) -ne $target) {
+        } elseif ($hardLink -and $target -and (Get-ThemeLink (Get-Item -LiteralPath $file -Force)) -ne $target) {
             Set-ThemeLink $target
             Write-Host '已将当前主题重新链接到新版文件。'
         }
+        Write-Host 'eza 主题更新检查已完成。'
         return
     }
 
@@ -127,7 +143,13 @@ function eza-theme {
         if (-not [IO.File]::Exists($target)) { Write-Warning '当前主题的链接目标已不存在。' }
         return [IO.Path]::GetFileNameWithoutExtension($target)
     }
-    if (-not $item) { return '未设置主题文件，eza 使用默认主题。' }
+    if (-not $item) {
+        if (-not (Get-ThemeFiles | Select-Object -First 1)) {
+            Write-Warning $hint
+            return '当前使用默认主题。'
+        }
+        return '当前使用默认主题。运行 eza-theme use <主题名> 选择主题。'
+    }
     $hash = (Get-FileHash -LiteralPath $file -ErrorAction Stop).Hash
     # 兼容旧版复制的主题文件。只在内容仍匹配时使用保存的名称。
     $record = Join-Path $dir '.eza-theme-selection.json'
