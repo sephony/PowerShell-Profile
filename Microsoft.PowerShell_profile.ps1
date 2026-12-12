@@ -170,7 +170,10 @@ Register-ArgumentCompleter -CommandName eza-theme, yazi-theme -ParameterName Nam
     param($commandName, $parameterName, $word, $commandAst, $bound)
     if ($bound.Action -ne 'use') { return }
     $prefix = $word.Trim("'", '"')
-    foreach ($theme in (& $commandName list)) {
+    # 补全时不显示安装提示，也不在主题列表为空时补全文件路径。
+    $themes = @(& $commandName list -WarningAction SilentlyContinue)
+    if (-not $themes.Count) { return $null }
+    foreach ($theme in $themes) {
         if (-not $theme.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { continue }
         $insert = if ($theme -match '^[\w.][\w.-]*$') { $theme } else { "'" + $theme.Replace("'", "''") + "'" }
         [System.Management.Automation.CompletionResult]::new($insert, $theme, 'ParameterValue', $theme)

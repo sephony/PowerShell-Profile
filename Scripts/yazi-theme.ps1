@@ -1,11 +1,11 @@
 function yazi-theme {
     <#
     .SYNOPSIS
-    安装、查看或切换 Yazi 暗色主题，更新主题和插件。
+    管理 Yazi 主题，查看亮色与暗色模式的配置，更新主题和插件。
     .DESCRIPTION
     yazi-theme [list]           列出已安装的主题（默认操作）
-    yazi-theme current          查看当前暗色主题
-    yazi-theme use <主题名>     切换暗色主题，例如 yazi-theme use dracula
+    yazi-theme current          分别查看 light 和 dark 的主题设置
+    yazi-theme use <主题名>     设置 [flavor].dark，保留 light，例如 yazi-theme use dracula
     yazi-theme install          按 package.toml 恢复主题和插件，无清单时安装三个常用主题
     yazi-theme update           运行 ya pkg upgrade，更新主题和插件
     yazi-theme -h 或 --help     显示此帮助
@@ -29,10 +29,42 @@ function yazi-theme {
     if ($Action -ne 'use' -and $PSBoundParameters.ContainsKey('Name')) { throw '切换主题请使用 yazi-theme use <主题名>。' }
 
     $dir = if ($env:YAZI_CONFIG_HOME) { $env:YAZI_CONFIG_HOME } else { Join-Path $env:APPDATA 'yazi\config' }
+    $manifest = Join-Path $dir 'package.toml'
+    $flavors = Join-Path $dir 'flavors'
+    function Get-YaziThemeNames {
+        if (-not [IO.Directory]::Exists($flavors)) { return }
+        Get-ChildItem -LiteralPath $flavors -Directory -Filter '*.yazi' -ErrorAction Stop |
+            Where-Object { [IO.File]::Exists("$($_.FullName)\flavor.toml") } |
+            ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_.Name) }
+    }
+    $names = @(Get-YaziThemeNames)
+
+    # 提示走警告流，避免被 Tab 补全当作主题名。
+    $hint = '未找到已安装的 Yazi 主题。请先运行 yazi-theme install。'
+    if ($Action -eq 'list') {
+        if (-not $names.Count) { Write-Warning $hint; return }
+        return $names | Sort-Object -Unique
+    }
+    if ($Action -eq 'use') {
+        if (-not $names.Count) { throw $hint }
+        $installed = $names -eq $Name | Select-Object -First 1
+        if (-not $installed) { throw "未安装主题 '$Name'。运行 yazi-theme list 查看可用主题。" }
+    }
+
     if ($Action -in 'install', 'update') {
+        $hasManifest = [IO.File]::Exists($manifest)
         if ($Action -eq 'update') {
+            # 空配置不调用 ya。只有插件的配置仍允许升级插件。
+            if (-not $names.Count) {
+                Write-Warning $hint
+                if (-not $hasManifest -or -not [IO.Directory]::Exists("$dir\plugins")) { return }
+            }
+            if (-not $hasManifest) {
+                Write-Warning '未找到 package.toml，无法升级手动安装的主题。可运行 yazi-theme install 安装托管主题。'
+                return
+            }
             $pkgArgs = @('upgrade')
-        } elseif ([IO.File]::Exists((Join-Path $dir 'package.toml'))) {
+        } elseif ($hasManifest) {
             $pkgArgs = @('install')
         } else {
             # 仅在没有清单的新配置目录中使用这组默认主题。
@@ -42,19 +74,11 @@ function yazi-theme {
         if ($Action -eq 'install') { $null = [IO.Directory]::CreateDirectory($dir) }
         ya.exe pkg @pkgArgs
         if ($LASTEXITCODE) { throw "ya pkg $($pkgArgs[0]) 失败，请查看上方的输出。" }
+        if ($Action -eq 'update') { Write-Host 'Yazi 主题和插件更新检查已完成。' }
+        elseif (-not (Get-YaziThemeNames)) {
+            Write-Warning '未检测到可用主题。可运行 ya pkg add yazi-rs/flavors:dracula 添加主题。'
+        } else { Write-Host '安装完成。运行 yazi-theme list 查看主题。' }
         return
-    }
-
-    if ($Action -in 'list', 'use') {
-        $flavors = Join-Path $dir 'flavors'
-        $names = @(if ([IO.Directory]::Exists($flavors)) {
-            Get-ChildItem -LiteralPath $flavors -Directory -Filter '*.yazi' -ErrorAction Stop |
-                Where-Object { [IO.File]::Exists("$($_.FullName)\flavor.toml") } |
-                ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_.Name) }
-        })
-        if ($Action -eq 'list') { return $names | Sort-Object -Unique }
-        $installed = $names -eq $Name | Select-Object -First 1
-        if (-not $installed) { throw "未安装主题 '$Name'。运行 yazi-theme list 查看可用主题。" }
     }
 
     # 跟随符号链接，保留 UTF-8 BOM 和原换行风格。
@@ -68,18 +92,18 @@ function yazi-theme {
     $bom = $text.StartsWith([char]0xFEFF)
     if ($bom) { $text = $text.Substring(1) }
 
-    # 按顺序匹配表头和 dark 键，跳过注释和字符串中的同名文本。
+    # 按顺序匹配表头和 light、dark 键，跳过注释和字符串中的同名文本。
     $tokens = @'
 (?mx)
   ^[ \t]*(?<table>\[{1,2}[^#\r\n]+?\]{1,2})[ \t]*(?:\#[^\r\n]*)?(?:\r?\n|\z)
-| ^[ \t]*(?<key>dark|"dark"|'dark')[ \t]*=[ \t]*
+| ^[ \t]*(?<key>dark|light|"dark"|"light"|'dark'|'light')[ \t]*=[ \t]*
 | \#[^\r\n]*
 | """(?:\\[\s\S]|"(?!"")|[^"\\])*"""
 | '''(?:'(?!'')|[^'])*'''
 | "(?:\\[^\r\n]|[^"\\\r\n])*" | '[^'\r\n]*'
 '@
     $insertAt = -1
-    $value = $null
+    $settings = @{}
     foreach ($token in [regex]::Matches($text, $tokens)) {
         if ($token.Groups['table'].Success) {
             if ($insertAt -ge 0) { break }
@@ -87,24 +111,35 @@ function yazi-theme {
                 $insertAt = $token.Index + $token.Length
             }
         } elseif ($insertAt -ge 0 -and $token.Groups['key'].Success) {
-            if ($value) { throw 'theme.toml 的 [flavor] 中有重复的 dark 设置。' }
+            $key = $token.Groups['key'].Value.Trim([char[]]@('"', "'"))
+            if ($Action -eq 'use' -and $key -eq 'light') { continue }
+            if ($settings.ContainsKey($key)) { throw "theme.toml 的 [flavor] 中有重复的 $key 设置。" }
             $quoted = [regex]'\G(?:"(?:\\[^\r\n]|[^"\\\r\n])*"|''[^''\r\n]*'')(?=[ \t]*(?:#[^\r\n]*)?(?:\r?\n|\z))'
-            $value = $quoted.Match($text, $token.Index + $token.Length)
-            if (-not $value.Success) { throw 'theme.toml 的暗色主题需要使用单行 TOML 字符串。' }
+            $match = $quoted.Match($text, $token.Index + $token.Length)
+            if (-not $match.Success) { throw "theme.toml 的 $key 需要使用单行 TOML 字符串。" }
+            $s = $match.Value
+            $nameValue = if ($s.StartsWith("'")) { $s.Substring(1, $s.Length - 2) }
+                         else { ConvertFrom-Json -InputObject $s -ErrorAction Stop }
+            $settings[$key] = @{ Name = $nameValue; Match = $match }
         }
     }
 
-    $current = if ($value) {
-        $s = $value.Value
-        if ($s.StartsWith("'")) { $s.Substring(1, $s.Length - 2) }
-        else { ConvertFrom-Json -InputObject $s -ErrorAction Stop }
-    }
     if ($Action -eq 'current') {
-        if ($current) { return $current }
-        return '未配置暗色主题。'
+        if (-not $names.Count) { Write-Warning $hint }
+        foreach ($key in 'light', 'dark') {
+            $selected = if ($settings.ContainsKey($key)) { $settings[$key].Name }
+            if (-not $selected) { $selected = '未设置' }
+            elseif ($selected -notin $names) { $selected += '（未安装）' }
+            "$key = $selected"
+        }
+        if ($names.Count -and (-not $settings.ContainsKey('dark') -or -not $settings.dark.Name)) { Write-Host '运行 yazi-theme use <主题名> 选择主题。' }
+        return
     }
-    if ($current -ceq $installed) { Write-Verbose "Yazi 暗色主题已经是 $installed。"; return }
-    if (-not $PSCmdlet.ShouldProcess($path, "切换 Yazi 暗色主题为 $installed")) { return }
+
+    # use 仍只写入 dark。配置键不能用来判断主题本身的配色。
+    $value = if ($settings.ContainsKey('dark')) { $settings.dark.Match }
+    if ($value -and $settings.dark.Name -ceq $installed) { Write-Host "Yazi 主题已经是 $installed。"; return }
+    if (-not $PSCmdlet.ShouldProcess($path, "将 Yazi 主题设为 $installed（[flavor].dark）")) { return }
 
     $nl = if ($text.Contains("`r`n")) { "`r`n" } else { "`n" }
     $nameText = ConvertTo-Json -InputObject $installed -Compress
@@ -126,6 +161,6 @@ function yazi-theme {
             throw 'theme.toml 在读取后已被修改，请重试。'
         }
         [IO.File]::Move($tmp, $path, $exists)
-        Write-Host "Yazi 暗色主题已切换为 $installed。"
+        Write-Host "Yazi 主题已设为 $installed。"
     } finally { [IO.File]::Delete($tmp) }
 }
