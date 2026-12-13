@@ -1,3 +1,44 @@
+# eza 目录列表与树形视图与主题管理
+# 单独加载脚本时只定义主题命令，由主配置传入 -Initialize 启用其余设置。
+param([switch]$Initialize)
+
+# ----------------------------------------------------------------------------------------------------------------------
+#region eza 初始化
+
+if ($Initialize) {
+    $env:EZA_CONFIG_DIR = "$env:SCOOP_DIR\config\eza"
+
+    function eza-ls {
+        eza --group-directories-first --icons --hyperlink $args
+    }
+    Set-Alias -Name ls -Value eza-ls
+
+    function eza-ll {
+        eza --group-directories-first --icons --hyperlink --long --header --git --git-repos $args
+    }
+    Set-Alias -Name ll -Value eza-ll
+
+    function eza-lr {
+        eza --group-directories-first --icons --hyperlink -R $args
+    }
+    Set-Alias -Name lr -Value eza-lr
+
+    function eza-tree {
+        param(
+            [string]$Path = '.',
+            [int]$Level = 2
+        )
+
+        eza --group-directories-first --icons --hyperlink --tree --level $Level $Path @args
+    }
+    Set-Alias -Name tree -Value eza-tree
+}
+
+#endregion
+
+# ----------------------------------------------------------------------------------------------------------------------
+#region 主题管理
+
 function eza-theme {
     <#
     .SYNOPSIS
@@ -165,3 +206,5 @@ function eza-theme {
     if ($names) { return $names }
     '当前使用自定义 theme.yml，未匹配到已知主题。'
 }
+
+#endregion

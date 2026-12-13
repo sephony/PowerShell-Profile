@@ -1,6 +1,6 @@
 # PowerShell 7 控制台配置 | Microsoft.PowerShell_profile.ps1
 # 只同步本文件和 Scripts 中的指定脚本。profile.ps1 与 local.ps1 由本机维护。
-# 01–03 终端启动    04–05 文件管理与主题    06 主题补全    07 系统命令    08–09 网络    10 本地服务
+# 01–03 终端启动    04 文件管理与主题    05 系统命令    06–07 网络    08 本地服务
 
 # ----------------------------------------------------------------------------------------------------------------------
 #region 01 本机设置、配置更新与 Scoop
@@ -104,98 +104,37 @@ if ($scoopTools.fnm) { & $scoopTools.fnm env --use-on-cd | Out-String | Invoke-E
 #endregion
 
 # ----------------------------------------------------------------------------------------------------------------------
-#region 04 eza 目录列表与树形视图
+#region 04 eza 与 Yazi 初始化
 
-# eza 和 Yazi 是可选组件，未安装时保留原命令，只为已加载的主题命令注册补全。
-$themeCommands = @()
-if ([IO.File]::Exists("$env:SCOOP_DIR\apps\eza\current\eza.exe")) {
-    $env:EZA_CONFIG_DIR = "$env:SCOOP_DIR\config\eza"
-    . "$PSScriptRoot\Scripts\eza-theme.ps1"
-    $themeCommands += 'eza-theme'
+function Initialize-FileTools {
+    foreach ($fileTool in 'eza', 'yazi') {
+        if (-not [IO.File]::Exists("$env:SCOOP_DIR\apps\$fileTool\current\$fileTool.exe")) { continue }
+        . "$PSScriptRoot\Scripts\$fileTool-theme.ps1" -Initialize
 
-    function eza-ls {
-        eza --group-directories-first --icons --hyperlink $args
-    }
-    Set-Alias -Name ls -Value eza-ls
-
-    function eza-ll {
-        eza --group-directories-first --icons --hyperlink --long --header --git --git-repos $args
-    }
-    Set-Alias -Name ll -Value eza-ll
-
-    function eza-lr {
-        eza --group-directories-first --icons --hyperlink -R $args
-    }
-    Set-Alias -Name lr -Value eza-lr
-
-    function eza-tree {
-        param(
-            [string]$Path = '.',
-            [int]$Level = 2
-        )
-
-        eza --group-directories-first --icons --hyperlink --tree --level $Level $Path @args
-    }
-    Set-Alias -Name tree -Value eza-tree
-}
-
-#endregion
-
-# ----------------------------------------------------------------------------------------------------------------------
-#region 05 Yazi 文件管理器
-
-if ([IO.File]::Exists("$env:SCOOP_DIR\apps\yazi\current\yazi.exe")) {
-    $env:YAZI_CONFIG_HOME = "$env:SCOOP_DIR\config\yazi"
-    . "$PSScriptRoot\Scripts\yazi-theme.ps1"
-    $themeCommands += 'yazi-theme'
-
-    # Yazi 使用 Git for Windows 附带的 file.exe 识别文件类型。
-    if ($scoopTools.git) {
-        if ([IO.File]::Exists("$env:GIT_INSTALL_ROOT\usr\bin\file.exe")) {
-            $env:YAZI_FILE_ONE = "$env:GIT_INSTALL_ROOT\usr\bin\file.exe"
-        } else {
-            Write-Error 'Git 安装目录缺少 usr\bin\file.exe，无法为 Yazi 配置文件类型识别。'
-        }
-    }
-
-    # 退出 Yazi 后，将终端切换到最后浏览的目录。
-    function yazi {
-        $tmp = (New-TemporaryFile).FullName
-        yazi.exe @args --cwd-file="$tmp"
-        $cwd = Get-Content -Path $tmp -Encoding UTF8
-        if ($cwd -and $cwd -ne $PWD.Path -and (Test-Path -LiteralPath $cwd -PathType Container)) {
-            Set-Location -LiteralPath (Resolve-Path -LiteralPath $cwd).Path
-        }
-        Remove-Item -Path $tmp
-    }
-}
-
-#endregion
-
-# ----------------------------------------------------------------------------------------------------------------------
-#region 06 主题名称 Tab 补全
-
-# 只在 use 后按需读取对应的主题列表。
-if ($themeCommands.Count) {
-    Register-ArgumentCompleter -CommandName $themeCommands -ParameterName Name -ScriptBlock {
-        param($commandName, $parameterName, $word, $commandAst, $bound)
-        if ($bound.Action -ne 'use') { return }
-        $prefix = $word.Trim("'", '"')
-        # 补全时不显示安装提示，也不在主题列表为空时补全文件路径。
-        $themes = @(& $commandName list -WarningAction SilentlyContinue)
-        if (-not $themes.Count) { return $null }
-        foreach ($theme in $themes) {
-            if (-not $theme.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { continue }
-            $insert = if ($theme -match '^[\w.][\w.-]*$') { $theme } else { "'" + $theme.Replace("'", "''") + "'" }
-            [System.Management.Automation.CompletionResult]::new($insert, $theme, 'ParameterValue', $theme)
+        # 两个主题命令共用补全逻辑，仅在 use 后按需读取主题名。
+        Register-ArgumentCompleter -CommandName "$fileTool-theme" -ParameterName Name -ScriptBlock {
+            param($commandName, $parameterName, $word, $commandAst, $bound)
+            if ($bound.Action -ne 'use') { return }
+            $prefix = $word.Trim("'", '"')
+            # 补全时不显示安装提示，也不在主题列表为空时补全文件路径。
+            $themes = @(& $commandName list -WarningAction SilentlyContinue)
+            if (-not $themes.Count) { return $null }
+            foreach ($theme in $themes) {
+                if (-not $theme.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { continue }
+                $insert = if ($theme -match '^[\w.][\w.-]*$') { $theme } else { "'" + $theme.Replace("'", "''") + "'" }
+                [System.Management.Automation.CompletionResult]::new($insert, $theme, 'ParameterValue', $theme)
+            }
         }
     }
 }
 
+# 在当前作用域初始化，保留脚本定义的函数和别名。
+. Initialize-FileTools
+
 #endregion
 
 # ----------------------------------------------------------------------------------------------------------------------
-#region 07 Windows 快捷命令
+#region 05 Windows 快捷命令
 
 # open 打开路径，mgr 打开任务管理器，lsusb 查看 USB 设备。
 function OpenCurrentFolder {
@@ -213,7 +152,7 @@ Set-Alias -Name lsusb -Value lsusb-Command
 #endregion
 
 # ----------------------------------------------------------------------------------------------------------------------
-#region 08 终端代理
+#region 06 终端代理
 
 # proxy 和 unproxy 只更改当前进程的环境变量，之后启动的子进程会继承。
 function proxy {
@@ -235,7 +174,7 @@ function proxy-status {
 #endregion
 
 # ----------------------------------------------------------------------------------------------------------------------
-#region 09 PPPoE 拨号
+#region 07 PPPoE 拨号
 
 # 默认查看本机配置的连接状态。connect 和 reconnect 可加 -Manual 手动输入凭据。
 function pppoe {
@@ -283,7 +222,7 @@ function pppoe {
 #endregion
 
 # ----------------------------------------------------------------------------------------------------------------------
-#region 10 Zotero PDF 翻译服务
+#region 08 Zotero PDF 翻译服务
 
 function run-zotero-pdf2zh-server {
     param([string]$ServerDir = $PowerShellLocal.ZoteroServer)
