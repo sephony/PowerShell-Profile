@@ -4,7 +4,7 @@ Windows 下的 PowerShell 7 控制台配置，集中管理 PSReadLine、Oh My Po
 
 ## 首次安装
 
-在 PowerShell 7 中安装 Scoop 和 Git。私有仓库需要使用有权限的 GitHub 账号登录 Git。先将仓库克隆到独立目录，检查文件后再安装。已有同名文件时请先备份。
+在 PowerShell 7 中安装 Scoop。克隆本仓库和拉取更新需要 Git，无需登录 GitHub。先将仓库克隆到独立目录，检查文件后再安装。已有同名文件时请先备份。
 
 ```powershell
 scoop install git oh-my-posh zoxide fnm eza yazi uv
@@ -18,7 +18,7 @@ Copy-Item -LiteralPath "$repo\Scripts\update-profile.ps1" -Destination "$target\
 Update-Profile -Source $repo -Confirm
 ```
 
-重新打开终端。需要下载主题时可执行 `eza-theme install` 和 `yazi-theme install`。
+重新打开终端。缺少 Git、Oh My Posh、zoxide、fnm、eza 或 Yazi 时，启动脚本会逐项警告并说明受影响的功能，继续加载其余配置。需要下载主题时可执行 `eza-theme install` 和 `yazi-theme install`。
 
 ## Yazi 主题
 

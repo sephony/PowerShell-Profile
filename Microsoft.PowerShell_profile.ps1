@@ -147,8 +147,8 @@ $scoopShim = Get-Command scoop.ps1 -CommandType ExternalScript -TotalCount 1 -Er
 $env:SCOOP_DIR = Split-Path -Parent (Split-Path -Parent $scoopShim.Source)
 
 # 直接检查 Scoop 当前版本的程序，避免每次启动都运行 scoop list。
-# eza 和 Yazi 是可选工具，缺少时静默跳过。其余工具缺失时逐项报错。
-$scoopTools = @{
+# 缺少工具时按顺序提示受影响的功能，继续加载其余配置。
+$scoopTools = [ordered]@{
     'git'        = "$env:SCOOP_DIR\apps\git\current\cmd\git.exe"
     'oh-my-posh' = "$env:SCOOP_DIR\apps\oh-my-posh\current\oh-my-posh.exe"
     'zoxide'     = "$env:SCOOP_DIR\apps\zoxide\current\zoxide.exe"
@@ -157,12 +157,18 @@ $scoopTools = @{
     'yazi'       = "$env:SCOOP_DIR\apps\yazi\current\yazi.exe"
 }
 foreach ($package in @($scoopTools.Keys)) {
-    if (-not [IO.File]::Exists($scoopTools[$package])) {
-        if ($package -notin 'eza', 'yazi') {
-            Write-Error "Scoop 未安装 $package 或安装不完整。请检查 scoop install $package 或 scoop reset $package。"
-        }
-        $scoopTools.Remove($package)
+    if ([IO.File]::Exists($scoopTools[$package])) { continue }
+
+    $impact = switch ($package) {
+        'git'        { '跳过 Yazi 的 file.exe 配置。若系统中也没有 Git，Update-Profile 无法从 GitHub 更新，eza-theme 无法安装或更新主题。' }
+        'oh-my-posh' { '未加载 Oh My Posh 提示符主题。' }
+        'zoxide'     { '无法使用 z 和 zi 快速跳转目录。' }
+        'fnm'        { '切换目录时不会自动切换 Node.js 版本。' }
+        'eza'        { '未启用 ls、ll、lr、tree 的 eza 别名及 eza-theme 主题管理。' }
+        'yazi'       { '未启用 Yazi 退出后切换目录的功能及 yazi-theme 主题管理。' }
     }
+    Write-Warning "Scoop 未找到 $package。$impact 可运行 scoop install $package，已安装时请运行 scoop reset $package。"
+    $scoopTools.Remove($package)
 }
 
 # PowerShell 优先使用 Scoop 的 uv，保留外部程序原有的 PATH 顺序。
