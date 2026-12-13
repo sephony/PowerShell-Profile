@@ -114,90 +114,85 @@ if ($scoopTools.fnm) {
 # ----------------------------------------------------------------------------------------------------------------------
 #region 04 eza 与 Yazi 初始化
 
-function Initialize-FileTools {
-    $themeCommands = @()
+$themeCommands = @()
 
-    # eza 目录列表、树形视图和主题命令。
-    if ($scoopTools.eza) {
-        $env:EZA_CONFIG_DIR = "$env:SCOOP_DIR\config\eza"
+# eza 目录列表、树形视图和主题命令。
+if ($scoopTools.eza) {
+    $env:EZA_CONFIG_DIR = "$env:SCOOP_DIR\config\eza"
 
-        function eza-ls {
-            eza --group-directories-first --icons --hyperlink $args
+    function eza-ls {
+        eza --group-directories-first --icons --hyperlink $args
+    }
+    Set-Alias -Name ls -Value eza-ls
+
+    function eza-ll {
+        eza --group-directories-first --icons --hyperlink --long --header --git --git-repos $args
+    }
+    Set-Alias -Name ll -Value eza-ll
+
+    function eza-lr {
+        eza --group-directories-first --icons --hyperlink -R $args
+    }
+    Set-Alias -Name lr -Value eza-lr
+
+    function eza-tree {
+        param(
+            [string]$Path = '.',
+            [int]$Level = 2
+        )
+
+        eza --group-directories-first --icons --hyperlink --tree --level $Level $Path @args
+    }
+    Set-Alias -Name tree -Value eza-tree
+
+    . "$PSScriptRoot\Scripts\eza-theme.ps1"
+    $themeCommands += 'eza-theme'
+}
+
+# Yazi 文件类型识别、退出后切换目录和主题命令。
+if ($scoopTools.yazi) {
+    $env:YAZI_CONFIG_HOME = "$env:SCOOP_DIR\config\yazi"
+
+    # Yazi 使用 Git for Windows 附带的 file.exe 识别文件类型。
+    if ($scoopTools.git) {
+        if ([IO.File]::Exists("$env:GIT_INSTALL_ROOT\usr\bin\file.exe")) {
+            $env:YAZI_FILE_ONE = "$env:GIT_INSTALL_ROOT\usr\bin\file.exe"
+        } else {
+            Write-Error 'Git 安装目录缺少 usr\bin\file.exe，无法为 Yazi 配置文件类型识别。'
         }
-        Set-Alias -Name ls -Value eza-ls
-
-        function eza-ll {
-            eza --group-directories-first --icons --hyperlink --long --header --git --git-repos $args
-        }
-        Set-Alias -Name ll -Value eza-ll
-
-        function eza-lr {
-            eza --group-directories-first --icons --hyperlink -R $args
-        }
-        Set-Alias -Name lr -Value eza-lr
-
-        function eza-tree {
-            param(
-                [string]$Path = '.',
-                [int]$Level = 2
-            )
-
-            eza --group-directories-first --icons --hyperlink --tree --level $Level $Path @args
-        }
-        Set-Alias -Name tree -Value eza-tree
-
-        . "$PSScriptRoot\Scripts\eza-theme.ps1"
-        $themeCommands += 'eza-theme'
     }
 
-    # Yazi 文件类型识别、退出后切换目录和主题命令。
-    if ($scoopTools.yazi) {
-        $env:YAZI_CONFIG_HOME = "$env:SCOOP_DIR\config\yazi"
-
-        # Yazi 使用 Git for Windows 附带的 file.exe 识别文件类型。
-        if ($scoopTools.git) {
-            if ([IO.File]::Exists("$env:GIT_INSTALL_ROOT\usr\bin\file.exe")) {
-                $env:YAZI_FILE_ONE = "$env:GIT_INSTALL_ROOT\usr\bin\file.exe"
-            } else {
-                Write-Error 'Git 安装目录缺少 usr\bin\file.exe，无法为 Yazi 配置文件类型识别。'
-            }
+    # 退出 Yazi 后，将终端切换到最后浏览的目录。
+    function yazi {
+        $tmp = (New-TemporaryFile).FullName
+        yazi.exe @args --cwd-file="$tmp"
+        $cwd = Get-Content -Path $tmp -Encoding UTF8
+        if ($cwd -and $cwd -ne $PWD.Path -and (Test-Path -LiteralPath $cwd -PathType Container)) {
+            Set-Location -LiteralPath (Resolve-Path -LiteralPath $cwd).Path
         }
-
-        # 退出 Yazi 后，将终端切换到最后浏览的目录。
-        function yazi {
-            $tmp = (New-TemporaryFile).FullName
-            yazi.exe @args --cwd-file="$tmp"
-            $cwd = Get-Content -Path $tmp -Encoding UTF8
-            if ($cwd -and $cwd -ne $PWD.Path -and (Test-Path -LiteralPath $cwd -PathType Container)) {
-                Set-Location -LiteralPath (Resolve-Path -LiteralPath $cwd).Path
-            }
-            Remove-Item -Path $tmp
-        }
-
-        . "$PSScriptRoot\Scripts\yazi-theme.ps1"
-        $themeCommands += 'yazi-theme'
+        Remove-Item -Path $tmp
     }
 
-    if ($themeCommands.Count) {
-        # 两个主题命令共用补全逻辑，仅在 use 后按需读取主题名。
-        Register-ArgumentCompleter -CommandName $themeCommands -ParameterName Name -ScriptBlock {
-            param($commandName, $parameterName, $word, $commandAst, $bound)
-            if ($bound.Action -ne 'use') { return }
-            $prefix = $word.Trim("'", '"')
-            # 补全时不显示安装提示，也不在主题列表为空时补全文件路径。
-            $themes = @(& $commandName list -WarningAction SilentlyContinue)
-            if (-not $themes.Count) { return $null }
-            foreach ($theme in $themes) {
-                if (-not $theme.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { continue }
-                $insert = if ($theme -match '^[\w.][\w.-]*$') { $theme } else { "'" + $theme.Replace("'", "''") + "'" }
-                [System.Management.Automation.CompletionResult]::new($insert, $theme, 'ParameterValue', $theme)
-            }
+    . "$PSScriptRoot\Scripts\yazi-theme.ps1"
+    $themeCommands += 'yazi-theme'
+}
+
+if ($themeCommands.Count) {
+    # 两个主题命令共用补全逻辑，仅在 use 后按需读取主题名。
+    Register-ArgumentCompleter -CommandName $themeCommands -ParameterName Name -ScriptBlock {
+        param($commandName, $parameterName, $word, $commandAst, $bound)
+        if ($bound.Action -ne 'use') { return }
+        $prefix = $word.Trim("'", '"')
+        # 补全时不显示安装提示，也不在主题列表为空时补全文件路径。
+        $themes = @(& $commandName list -WarningAction SilentlyContinue)
+        if (-not $themes.Count) { return $null }
+        foreach ($theme in $themes) {
+            if (-not $theme.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { continue }
+            $insert = if ($theme -match '^[\w.][\w.-]*$') { $theme } else { "'" + $theme.Replace("'", "''") + "'" }
+            [System.Management.Automation.CompletionResult]::new($insert, $theme, 'ParameterValue', $theme)
         }
     }
 }
-
-# 在当前作用域初始化，保留脚本定义的函数和别名。
-. Initialize-FileTools
 
 #endregion
 
