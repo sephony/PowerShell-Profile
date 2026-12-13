@@ -9,7 +9,7 @@
 | 文件 | 作用 |
 | --- | --- |
 | [Microsoft.PowerShell_profile.ps1](Microsoft.PowerShell_profile.ps1) | 控制台启动入口，按顺序加载六个分区，注册函数、别名和主题补全 |
-| [Scripts/update-profile.ps1](Scripts/update-profile.ps1) | 提供 `Update-Profile`，检查差异、替换通用脚本并同步本机字段 |
+| [Scripts/update-profile.ps1](Scripts/update-profile.ps1) | 提供 `Update-Profile`，先升级更新器，再检查通用脚本和本机字段 |
 | [Scripts/eza-theme.ps1](Scripts/eza-theme.ps1) | 下载 eza 主题仓库，管理当前主题文件的链接 |
 | [Scripts/yazi-theme.ps1](Scripts/yazi-theme.ps1) | 管理 Yazi 主题清单和亮暗模式，调用 `ya` 安装或升级包 |
 | [local.example.ps1](local.example.ps1) | 定义可同步的本机字段及其公开默认值 |
@@ -231,20 +231,25 @@ ya pkg add yazi-rs/flavors:catppuccin-latte melindachang/kanagawa-paper
 默认从 [GitHub 仓库](https://github.com/sephony/PowerShell-Profile) 的 main 分支更新。`-Source` 可临时指定本地目录或其他 GitHub HTTPS 仓库，仅对本次调用生效。
 
 ```powershell
-Update-Profile -Check      # 列出与 GitHub main 分支不同的文件
-Update-Profile -WhatIf     # 预览写入范围
-Update-Profile -Confirm    # 确认后更新
+Update-Profile -Check      # 列出当前阶段的差异
+Update-Profile -WhatIf     # 预览当前阶段，不写入配置
+Update-Profile -Confirm    # 每个有变化的阶段分别确认
 Update-Profile             # 直接更新
 Update-Profile -Source .   # 在本地仓库根目录测试尚未推送的改动
 ```
 
-远程更新会把 main 分支浅克隆到临时目录，检查文件和 PowerShell 语法，再按需写入。写入中途失败时，脚本会尝试还原已替换的文件。完成后重新打开终端。
+远程更新只浅克隆一次 main 分支，两个阶段共用同一份临时快照。**请只使用可信的更新源，正式更新时会在当前 PowerShell 会话中执行新版更新器。**
+
+1. **更新器**。先检查 `Scripts\update-profile.ps1` 的语法、函数定义和参数。内容有变化时先安装并加载新版，再由新版继续处理同一份快照。加载失败时尝试还原旧版。
+2. **其余配置**。由当前生效的更新器解析模板，检查主配置、两个主题脚本和 `local.ps1`。写入失败时尝试还原本阶段已替换的文件。取消或中止第二阶段会保留已升级的更新器，处理问题后可直接重试。
+
+`-Check` 和 `-WhatIf` 不运行下载的更新器。需要升级时只预览第一阶段，避免旧版误读新模板。此时可以运行 `Update-Profile -Confirm`，先同意升级更新器，看完字段增删提示再决定是否更新其余配置。若没有更新器变化，预览直接显示配置差异。完成后重新打开终端以加载主配置和主题脚本。
 
 **运行目录中直接修改的主配置和三个受管脚本会被更新源覆盖。** 建议在独立源码目录里编辑。在该目录执行 `Update-Profile -Source . -WhatIf` 查看差异，再用 `Update-Profile -Source .` 在本机试用。要让其他电脑也能获取修改，需要把改动提交并推送到 main。
 
 | 更新命令 | 影响范围 |
 | --- | --- |
-| `Update-Profile` | 主配置、三个受管脚本、`local.ps1` 的字段集合 |
+| `Update-Profile` | 更新器本身，然后是主配置、两个主题脚本和 `local.ps1` 的字段集合 |
 | `eza-theme update` | eza 官方主题仓库 |
 | `yazi-theme update` | Yazi 本机清单中的主题和插件 |
 | `scoop update eza` | Scoop 安装的 eza 程序，其他包同理 |
@@ -269,18 +274,22 @@ Update-Profile -Source .   # 在本地仓库根目录测试尚未推送的改动
 
 ### 从只支持空字符串的旧版升级
 
-如果旧版提示模板字段的值必须为空字符串，请先单独升级更新脚本。以下命令适用于按首次安装步骤克隆的独立仓库。检查文件并确认复制后，预览字段变化，再执行更新。
+两阶段更新需要本机先具备新版更新器。已经支持非空默认值的旧版可正常运行一次 `Update-Profile`，随后重开终端。若报错“模板字段必须使用简单名称且值为空字符串”，旧版在写入前就已停止，需要先手动升级一次。以下命令在独立的临时目录下载仓库，不要求本机已有源码目录。
 
 ```powershell
 $target = Split-Path -Parent $PROFILE.CurrentUserCurrentHost
-$repo = Join-Path (Split-Path -Parent $target) 'PowerShell-Source'
-git -C $repo pull --ff-only origin main
-if ($LASTEXITCODE) { throw '拉取失败' }
-Copy-Item -LiteralPath "$repo\Scripts\update-profile.ps1" -Destination "$target\Scripts" -Confirm
-. "$target\Scripts\update-profile.ps1"
-Update-Profile -WhatIf
-Update-Profile -Confirm
+$src = [IO.Directory]::CreateTempSubdirectory('ps-upgrade-').FullName
+git clone --quiet --depth 1 --branch main https://github.com/sephony/PowerShell-Profile.git $src
+if ($LASTEXITCODE) { throw '克隆失败' }
+$updater = Join-Path $target 'Scripts\update-profile.ps1'
+Copy-Item -LiteralPath "$src\Scripts\update-profile.ps1" -Destination $updater -Confirm
+if ((Get-FileHash $updater).Hash -ne (Get-FileHash "$src\Scripts\update-profile.ps1").Hash) { throw '更新器未升级' }
+. $updater
+Update-Profile -Source $src -WhatIf
+Update-Profile -Source $src -Confirm
 ```
+
+确认完成后重新打开终端。可删除 `$src` 指向的本次临时下载目录，以后直接使用 `Update-Profile`。
 
 ## 常见问题
 

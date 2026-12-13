@@ -5,12 +5,13 @@ function Update-Profile {
     .DESCRIPTION
     Update-Profile -Check          只检查差异
     Update-Profile -WhatIf         预览写入范围
-    Update-Profile -Confirm        写入前统一确认
+    Update-Profile -Confirm        分别确认更新器和其余配置的变化
     Update-Profile -Source <来源>  本次使用其他 GitHub HTTPS 仓库或本地目录
     默认使用 GitHub 的 main 分支，-Source 仅对本次调用生效。profile.ps1 不参与更新。
     根据 local.example.ps1 增删本机字段。新字段使用模板默认值，同名字段保留本机值。
-    -Check 和 -WhatIf 会显示新增和删除的字段名，不显示字段值。
-    仅在调用时下载远程快照，不执行下载的脚本。更新后请重新打开终端。
+    更新器有变化时先安装并加载新版，再用同一份快照更新配置。请只使用可信来源。
+    -Check 和 -WhatIf 不执行新版更新器。需要升级时只预览第一阶段，否则显示配置和字段变化。
+    更新后重新打开终端以加载其余配置。
     #>
     [CmdletBinding(SupportsShouldProcess)]
     param(
@@ -20,6 +21,17 @@ function Update-Profile {
 
     $ErrorActionPreference = 'Stop'
     $targetDir = Split-Path -Parent $PSScriptRoot
+    $utf8 = [Text.UTF8Encoding]::new($false, $true)
+
+    # 两个阶段都使用同目录的临时文件替换，避免写到一半。
+    function Write-ProfileFile($path, $bytes, $replace) {
+        $tmp = Join-Path (Split-Path -Parent $path) ([IO.Path]::GetRandomFileName())
+        try {
+            [IO.File]::WriteAllBytes($tmp, $bytes)
+            [IO.File]::Move($tmp, $path, $replace)
+        } finally { [IO.File]::Delete($tmp) }
+    }
+
     $snapshot = $null
     try {
         # 临时浅克隆保证脚本和模板来自同一提交，不修改本机开发仓库。
@@ -35,6 +47,63 @@ function Update-Profile {
         if ($sourceDir -isnot [IO.DirectoryInfo]) { throw '更新源必须是文件系统目录。' }
         if ($sourceDir.FullName.TrimEnd('\') -eq $targetDir) { throw '更新源与当前配置目录相同。' }
 
+        # 第一阶段只检查更新器。旧版不应按自己的规则解析新版模板。
+        $updater = 'Scripts\update-profile.ps1'
+        $sourceScript = Join-Path $sourceDir.FullName $updater
+        $installed = Join-Path $targetDir $updater
+        if (-not [IO.File]::Exists($sourceScript)) { throw "更新源缺少 $updater。" }
+        $candidate = [IO.File]::ReadAllBytes($sourceScript)
+        $scriptText = $utf8.GetString($candidate).TrimStart([char]0xFEFF)
+        $errors = $null
+        $scriptAst = [Management.Automation.Language.Parser]::ParseInput($scriptText, [ref]$null, [ref]$errors)
+        $definition = $scriptAst.EndBlock.Statements | Select-Object -First 1
+        if ($errors -or $scriptAst.ParamBlock -or $scriptAst.BeginBlock -or $scriptAst.ProcessBlock -or
+            $scriptAst.DynamicParamBlock -or $scriptAst.CleanBlock -or $scriptAst.UsingStatements.Count -or
+            $scriptAst.EndBlock.Statements.Count -ne 1 -or $scriptAst.EndBlock.Traps.Count -or
+            $definition -isnot [Management.Automation.Language.FunctionDefinitionAst] -or
+            $definition.Name -ne 'Update-Profile' -or $definition.IsFilter -or
+            -not $definition.Body.EndBlock.Statements.Count -or
+            $definition.Body.ParamBlock.Parameters.Name.VariablePath.UserPath -notcontains 'Source' -or
+            $definition.Body.ParamBlock.Parameters.Name.VariablePath.UserPath -notcontains 'Check') {
+            throw "更新源的 $updater 必须只定义有效的 Update-Profile 函数，并保留 -Source 和 -Check 参数。"
+        }
+        $current = $null
+        if ([IO.File]::Exists($installed)) { $current = [IO.File]::ReadAllBytes($installed) }
+        $replace = $null -eq $current -or -not [Linq.Enumerable]::SequenceEqual($current, $candidate)
+        $reload = $MyInvocation.MyCommand.ScriptBlock.Ast.Extent.Text -cne $definition.Extent.Text
+        if ($replace -or $reload) {
+            if ($Check -or $WhatIfPreference) {
+                Write-Host '更新器有变化。本次只预览第一阶段，升级后由新版检查其余配置。'
+                if ($Check) { return $updater }
+            }
+            if (-not $PSCmdlet.ShouldProcess($installed, '安装并运行新版 Update-Profile，再检查其余配置')) { return }
+            if ($replace) {
+                if ($null -ne $current -and -not [Linq.Enumerable]::SequenceEqual($current, [IO.File]::ReadAllBytes($installed))) {
+                    throw '本机更新器在检查后发生变化，停止更新。'
+                }
+                Write-ProfileFile $installed $candidate ($null -ne $current)
+            }
+            try {
+                . $installed
+                $newFunction = (Get-Command Update-Profile -CommandType Function).ScriptBlock
+                if ($newFunction.Ast.Extent.Text -cne $definition.Extent.Text) { throw '加载的更新器与预期不符。' }
+                Set-Item -LiteralPath Function:global:Update-Profile -Value $newFunction -Confirm:$false
+            } catch {
+                if ($replace -and [Linq.Enumerable]::SequenceEqual($candidate, [IO.File]::ReadAllBytes($installed))) {
+                    if ($null -eq $current) { [IO.File]::Delete($installed) }
+                    else { Write-ProfileFile $installed $current $true }
+                }
+                throw
+            }
+            Write-Host '已加载新版 Update-Profile，继续检查其余配置。'
+            # 传递本地快照路径，外层调用负责清理。新版与已安装文件相同，直接进入第二阶段。
+            $options = @{}
+            if ($PSBoundParameters.ContainsKey('Confirm')) { $options.Confirm = $PSBoundParameters.Confirm }
+            Update-Profile -Source $sourceDir.FullName @options
+            return
+        }
+
+        # 第二阶段只更新配置。即使本阶段失败，已成功加载的更新器也会保留。
         # 只解析哈希表，不执行模板或本机脚本。
         function Get-LocalTable($text, $name) {
             $errors = $null
@@ -45,7 +114,7 @@ function Update-Profile {
             })
             if ($errors -or $assignments.Count -ne 1 -or
                 $assignments[0].Right.Expression -isnot [Management.Automation.Language.HashtableAst]) {
-                throw "无法识别 $name 中的 `$PowerShellLocal = @{ ... }，未写入任何文件。"
+                throw "无法识别 $name 中的 `$PowerShellLocal = @{ ... }，未写入本批配置。"
             }
             $table = $assignments[0].Right.Expression
             foreach ($pair in $table.KeyValuePairs) {
@@ -84,16 +153,14 @@ function Update-Profile {
         $files = @(
             'Scripts\eza-theme.ps1'
             'Scripts\yazi-theme.ps1'
-            'Scripts\update-profile.ps1'
             'Microsoft.PowerShell_profile.ps1'
             'local.ps1'
         )
-        $utf8 = [Text.UTF8Encoding]::new($false, $true)
         $changes = foreach ($file in $files) {
             $sourceName = if ($file -eq 'local.ps1') { 'local.example.ps1' } else { $file }
             $src = Join-Path $sourceDir.FullName $sourceName
             $dst = Join-Path $targetDir $file
-            if (-not [IO.File]::Exists($src)) { throw "更新源缺少 $sourceName，未写入任何文件。" }
+            if (-not [IO.File]::Exists($src)) { throw "更新源缺少 $sourceName，未写入本批配置。" }
             $bytes = [IO.File]::ReadAllBytes($src)
             $text = $utf8.GetString($bytes).TrimStart([char]0xFEFF)
             $old = $null
@@ -136,7 +203,7 @@ function Update-Profile {
                     $merged = Get-LocalTable $local.TrimStart([char]0xFEFF) $file
                     $names = @($merged.KeyValuePairs | ForEach-Object { $_.Item1.Value })
                     if ($names.Count -ne $defaults.psbase.Count -or @($names | Where-Object { -not $defaults.Contains($_) }).Count) {
-                        throw '合并后的本机字段与模板不一致，未写入任何文件。'
+                        throw '合并后的本机字段与模板不一致，未写入本批配置。'
                     }
                     if ($add.Count) { Write-Host "local.ps1 待新增字段 $($add -join '、')" }
                     if ($remove.Count) { Write-Host "local.ps1 待删除字段 $($remove -join '、')" }
@@ -165,15 +232,7 @@ function Update-Profile {
     if ($Check) { return $changes.Name }
     if (-not $PSCmdlet.ShouldProcess($targetDir, "更新 $($changes.Name -join '、')")) { return }
 
-    # 同目录临时文件替换，防止写到一半。后续文件失败时恢复已替换的文件。
-    function Write-ProfileFile($path, $bytes, $replace) {
-        $tmp = Join-Path (Split-Path -Parent $path) ([IO.Path]::GetRandomFileName())
-        try {
-            [IO.File]::WriteAllBytes($tmp, $bytes)
-            [IO.File]::Move($tmp, $path, $replace)
-        } finally { [IO.File]::Delete($tmp) }
-    }
-
+    # 配置写入失败时恢复本批次已经替换的文件。
     $done = @()
     try {
         foreach ($change in $changes) {
