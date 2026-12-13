@@ -215,10 +215,11 @@ if ($scoopTools['oh-my-posh']) {
     }
 }
 
-# zoxide 提供目录跳转，fnm 在切换目录时自动选择 Node.js 版本。
+# z 按关键词跳转到历史目录，zi 交互选择历史目录。
 if ($scoopTools.zoxide) {
     & $scoopTools.zoxide init powershell | Out-String | Invoke-Expression
 }
+# fnm 在切换目录时自动选择 Node.js 版本。
 if ($scoopTools.fnm) {
     & $scoopTools.fnm env --use-on-cd | Out-String | Invoke-Expression
 }
@@ -230,21 +231,25 @@ $themeCommands = @()
 if ($scoopTools.eza) {
     $env:EZA_CONFIG_DIR = "$env:SCOOP_DIR\config\eza"
 
+    # ls 列出文件和目录，目录排在前面，并显示图标和可点击的路径。
     function eza-ls {
         eza --group-directories-first --icons --hyperlink $args
     }
     Set-Alias -Name ls -Value eza-ls
 
+    # ll 显示带表头的详细列表，包括权限、大小、修改时间和 Git 状态。
     function eza-ll {
         eza --group-directories-first --icons --hyperlink --long --header --git --git-repos $args
     }
     Set-Alias -Name ll -Value eza-ll
 
+    # lr 递归列出各级子目录的内容，按目录分组显示。
     function eza-lr {
         eza --group-directories-first --icons --hyperlink -R $args
     }
     Set-Alias -Name lr -Value eza-lr
 
+    # tree 以树形展示目录，默认展开 2 层。用 tree . 3 展开当前目录的 3 层。
     function eza-tree {
         param(
             [string]$Path = '.',
@@ -294,7 +299,7 @@ if ($scoopTools.yazi) {
 if ($scoopTools.fzf) {
     $fzfOptions = '--height=40%', '--reverse', '--border', '--no-multi'
 
-    # 筛选 PSReadLine 历史，最近的命令排在前面。只返回文本，不执行。
+    # fh 搜索去重后的 PSReadLine 历史，最近的命令排在前面。只返回文本，不执行。
     function fzf-history {
         $historyFile = (Get-PSReadLineOption).HistorySavePath
         if (-not [IO.File]::Exists($historyFile)) { return }
@@ -308,17 +313,20 @@ if ($scoopTools.fzf) {
 
 # 在当前目录及其子目录中选择文件或目录。按 Esc 取消时不执行后续操作。
 if ($scoopTools.fzf -and $scoopTools.fd) {
+    # ff 搜索文件并返回选中项的相对路径，可用 $file = ff 保存结果。
     function fzf-file {
         & $scoopTools.fd --type file --color never | & $scoopTools.fzf @fzfOptions
     }
     Set-Alias -Name ff -Value fzf-file
 
+    # fo 搜索文件并用系统默认程序打开选中的文件。
     function fzf-open {
         $file = fzf-file
         if ($file) { Invoke-Item -LiteralPath $file }
     }
     Set-Alias -Name fo -Value fzf-open
 
+    # fcd 搜索当前目录下的子目录，选中后切换到该目录。
     function fzf-cd {
         $dir = & $scoopTools.fd --type directory --color never | & $scoopTools.fzf @fzfOptions
         if ($dir) { Set-Location -LiteralPath $dir }
@@ -326,6 +334,7 @@ if ($scoopTools.fzf -and $scoopTools.fd) {
     Set-Alias -Name fcd -Value fzf-cd
 
     if ($scoopTools.yazi) {
+        # fy 在 Yazi 中定位选中的文件或进入目录，按 q 退出后终端跟随到该目录。
         function fzf-yazi {
             $path = & $scoopTools.fd --color never | & $scoopTools.fzf @fzfOptions
             if ($path) { yazi (Get-Item -LiteralPath $path).FullName }
