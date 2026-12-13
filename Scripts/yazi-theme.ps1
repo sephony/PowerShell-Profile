@@ -1,39 +1,3 @@
-# Yazi 文件管理器与主题管理
-# 单独加载脚本时只定义主题命令，由主配置传入 -Initialize 启用其余设置。
-param([switch]$Initialize)
-
-# ----------------------------------------------------------------------------------------------------------------------
-#region Yazi 初始化
-
-if ($Initialize) {
-    $env:YAZI_CONFIG_HOME = "$env:SCOOP_DIR\config\yazi"
-
-    # Yazi 使用 Git for Windows 附带的 file.exe 识别文件类型。
-    if ($scoopTools.git) {
-        if ([IO.File]::Exists("$env:GIT_INSTALL_ROOT\usr\bin\file.exe")) {
-            $env:YAZI_FILE_ONE = "$env:GIT_INSTALL_ROOT\usr\bin\file.exe"
-        } else {
-            Write-Error 'Git 安装目录缺少 usr\bin\file.exe，无法为 Yazi 配置文件类型识别。'
-        }
-    }
-
-    # 退出 Yazi 后，将终端切换到最后浏览的目录。
-    function yazi {
-        $tmp = (New-TemporaryFile).FullName
-        yazi.exe @args --cwd-file="$tmp"
-        $cwd = Get-Content -Path $tmp -Encoding UTF8
-        if ($cwd -and $cwd -ne $PWD.Path -and (Test-Path -LiteralPath $cwd -PathType Container)) {
-            Set-Location -LiteralPath (Resolve-Path -LiteralPath $cwd).Path
-        }
-        Remove-Item -Path $tmp
-    }
-}
-
-#endregion
-
-# ----------------------------------------------------------------------------------------------------------------------
-#region 主题管理
-
 function yazi-theme {
     <#
     .SYNOPSIS
@@ -264,5 +228,3 @@ hash = "ab42b43cfbe27b0899f155cff0e86b72"
         Write-Host "Yazi ${mode}的主题已设为 $installed。"
     } finally { [IO.File]::Delete($tmp) }
 }
-
-#endregion
