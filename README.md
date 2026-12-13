@@ -7,7 +7,8 @@ Windows 下的 PowerShell 7 控制台配置，集中管理 PSReadLine、Oh My Po
 在 PowerShell 7 中安装 Scoop。克隆本仓库和拉取更新需要 Git，无需登录 GitHub。先将仓库克隆到独立目录，检查文件后再安装。已有同名文件时请先备份。
 
 ```powershell
-scoop install git oh-my-posh zoxide fzf fnm eza yazi uv
+scoop install git oh-my-posh fnm eza yazi uv
+scoop install ffmpeg 7zip jq poppler fd ripgrep fzf zoxide resvg imagemagick
 $target = Split-Path -Parent $PROFILE.CurrentUserCurrentHost
 $repo = Join-Path (Split-Path -Parent $target) 'PowerShell-Source'
 git clone https://github.com/sephony/PowerShell-Profile.git $repo
@@ -18,7 +19,21 @@ Copy-Item -LiteralPath "$repo\Scripts\update-profile.ps1" -Destination "$target\
 Update-Profile -Source $repo -Confirm
 ```
 
-重新打开终端。缺少 Git、Oh My Posh、zoxide、fnm、eza 或 Yazi 时，启动脚本会逐项警告并说明受影响的功能，继续加载其余配置。需要下载主题时可执行 `eza-theme install` 和 `yazi-theme install`。
+第二条命令安装 [Yazi 推荐的可选依赖](https://yazi-rs.github.io/docs/installation/)。重新打开终端时，缺少的工具会逐项提示，其他功能继续加载。需要下载主题时可执行 `eza-theme install` 和 `yazi-theme install`。
+
+## fzf 快捷命令
+
+输入关键词筛选，用方向键选择，按 Enter 确认或 Esc 取消。路径搜索从当前目录开始，遵循 fd 默认的隐藏文件和忽略规则。
+
+| 命令 | 功能 | 依赖 |
+| --- | --- | --- |
+| `ff` | 返回选中文件的相对路径，可用 `$file = ff` 保存 | fzf、fd |
+| `fo` | 用默认程序打开选中的文件 | fzf、fd |
+| `fcd` | 进入选中的子目录 | fzf、fd |
+| `fy` | 用 Yazi 定位文件或进入目录，按 q 退出时终端跟随目录 | fzf、fd、Yazi |
+| `fh` | 搜索已保存的 PSReadLine 历史，去重并返回命令文本，不执行 | fzf |
+
+这五个命令使用带边框的 40% 高度窗口，不修改全局 `FZF_DEFAULT_OPTS`。缺少依赖时仅跳过相应快捷命令。
 
 ## Yazi 与 zoxide 共享目录历史
 

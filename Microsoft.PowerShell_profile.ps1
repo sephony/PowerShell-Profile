@@ -149,23 +149,41 @@ $env:SCOOP_DIR = Split-Path -Parent (Split-Path -Parent $scoopShim.Source)
 # 直接检查 Scoop 当前版本的程序，避免每次启动都运行 scoop list。
 # 缺少工具时按顺序提示受影响的功能，继续加载其余配置。
 $scoopTools = [ordered]@{
-    'git'        = "$env:SCOOP_DIR\apps\git\current\cmd\git.exe"
-    'oh-my-posh' = "$env:SCOOP_DIR\apps\oh-my-posh\current\oh-my-posh.exe"
-    'zoxide'     = "$env:SCOOP_DIR\apps\zoxide\current\zoxide.exe"
-    'fnm'        = "$env:SCOOP_DIR\apps\fnm\current\fnm.exe"
-    'eza'        = "$env:SCOOP_DIR\apps\eza\current\eza.exe"
-    'yazi'       = "$env:SCOOP_DIR\apps\yazi\current\yazi.exe"
+    'git'         = "$env:SCOOP_DIR\apps\git\current\cmd\git.exe"
+    'oh-my-posh'  = "$env:SCOOP_DIR\apps\oh-my-posh\current\oh-my-posh.exe"
+    'zoxide'      = "$env:SCOOP_DIR\apps\zoxide\current\zoxide.exe"
+    'fnm'         = "$env:SCOOP_DIR\apps\fnm\current\fnm.exe"
+    'eza'         = "$env:SCOOP_DIR\apps\eza\current\eza.exe"
+    'yazi'        = "$env:SCOOP_DIR\apps\yazi\current\yazi.exe"
+    'fzf'         = "$env:SCOOP_DIR\apps\fzf\current\fzf.exe"
+    'fd'          = "$env:SCOOP_DIR\apps\fd\current\fd.exe"
+    'ripgrep'     = "$env:SCOOP_DIR\apps\ripgrep\current\rg.exe"
+    'ffmpeg'      = "$env:SCOOP_DIR\apps\ffmpeg\current\bin\ffmpeg.exe"
+    '7zip'        = "$env:SCOOP_DIR\apps\7zip\current\7z.exe"
+    'jq'          = "$env:SCOOP_DIR\apps\jq\current\jq.exe"
+    'poppler'     = "$env:SCOOP_DIR\apps\poppler\current\bin\pdftoppm.exe"
+    'resvg'       = "$env:SCOOP_DIR\apps\resvg\current\resvg.exe"
+    'imagemagick' = "$env:SCOOP_DIR\apps\imagemagick\current\magick.exe"
 }
 foreach ($package in @($scoopTools.Keys)) {
     if ([IO.File]::Exists($scoopTools[$package])) { continue }
 
     $impact = switch ($package) {
-        'git'        { '若系统中也没有 Git，Update-Profile 无法从 GitHub 更新。' }
-        'oh-my-posh' { '未加载 Oh My Posh 提示符主题。' }
-        'zoxide'     { '无法使用 z 和 zi 快速跳转目录。' }
-        'fnm'        { '切换目录时不会自动切换 Node.js 版本。' }
-        'eza'        { '未启用 ls、ll、lr、tree 的 eza 别名及 eza-theme 主题管理。' }
-        'yazi'       { '未启用 Yazi 退出后切换目录的功能及 yazi-theme 主题管理。' }
+        'git'         { '若系统中也没有 Git，Update-Profile 无法从 GitHub 更新。' }
+        'oh-my-posh'  { '未加载 Oh My Posh 提示符主题。' }
+        'zoxide'      { '无法使用 z 和 zi 快速跳转目录，也无法与 Yazi 共享目录历史。' }
+        'fnm'         { '切换目录时不会自动切换 Node.js 版本。' }
+        'eza'         { '未启用 ls、ll、lr、tree 的 eza 别名及 eza-theme 主题管理。' }
+        'yazi'        { '未启用 fy、Yazi 退出后切换目录及 yazi-theme 主题管理。' }
+        'fzf'         { '未启用 ff、fo、fcd、fy 和 fh。zi 和 Yazi 的 z、Shift+Z 也需要 fzf。' }
+        'fd'          { '未启用 ff、fo、fcd 和 fy。Yazi 的文件名搜索也需要 fd。' }
+        'ripgrep'     { 'Yazi 的文件内容搜索需要 rg。' }
+        'ffmpeg'      { 'Yazi 的视频缩略图需要 FFmpeg。' }
+        '7zip'        { 'Yazi 的压缩包预览和解压需要 7-Zip。' }
+        'jq'          { 'Yazi 的 JSON 预览需要 jq。' }
+        'poppler'     { 'Yazi 的 PDF 预览需要 Poppler。' }
+        'resvg'       { 'Yazi 的 SVG 预览需要 resvg。' }
+        'imagemagick' { 'Yazi 的部分图片格式预览需要 ImageMagick。' }
     }
     Write-Warning "Scoop 未找到 $package。$impact 可运行 scoop install $package，已安装时请运行 scoop reset $package。"
     $scoopTools.Remove($package)
@@ -270,6 +288,50 @@ if ($scoopTools.yazi) {
 
     . "$PSScriptRoot\Scripts\yazi-theme.ps1"
     $themeCommands += 'yazi-theme'
+}
+
+# 只给以下快捷命令设置 fzf 窗口样式，保留 zi 和 Yazi 的默认界面。
+if ($scoopTools.fzf) {
+    $fzfOptions = '--height=40%', '--reverse', '--border', '--no-multi'
+
+    # 筛选 PSReadLine 历史，最近的命令排在前面。只返回文本，不执行。
+    function fzf-history {
+        $historyFile = (Get-PSReadLineOption).HistorySavePath
+        if (-not [IO.File]::Exists($historyFile)) { return }
+        $commands = ([IO.File]::ReadAllText($historyFile) -replace '\x60\r?\n', ' ') -split '\r?\n'
+        [Array]::Reverse($commands)
+        [Linq.Enumerable]::Distinct($commands) | Where-Object { $_ } |
+            & $scoopTools.fzf @fzfOptions --scheme=history
+    }
+    Set-Alias -Name fh -Value fzf-history
+}
+
+# 在当前目录及其子目录中选择文件或目录。按 Esc 取消时不执行后续操作。
+if ($scoopTools.fzf -and $scoopTools.fd) {
+    function fzf-file {
+        & $scoopTools.fd --type file --color never | & $scoopTools.fzf @fzfOptions
+    }
+    Set-Alias -Name ff -Value fzf-file
+
+    function fzf-open {
+        $file = fzf-file
+        if ($file) { Invoke-Item -LiteralPath $file }
+    }
+    Set-Alias -Name fo -Value fzf-open
+
+    function fzf-cd {
+        $dir = & $scoopTools.fd --type directory --color never | & $scoopTools.fzf @fzfOptions
+        if ($dir) { Set-Location -LiteralPath $dir }
+    }
+    Set-Alias -Name fcd -Value fzf-cd
+
+    if ($scoopTools.yazi) {
+        function fzf-yazi {
+            $path = & $scoopTools.fd --color never | & $scoopTools.fzf @fzfOptions
+            if ($path) { yazi (Get-Item -LiteralPath $path).FullName }
+        }
+        Set-Alias -Name fy -Value fzf-yazi
+    }
 }
 
 if ($themeCommands.Count) {
