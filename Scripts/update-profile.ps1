@@ -8,7 +8,8 @@ function Update-Profile {
     Update-Profile -Confirm        写入前统一确认
     Update-Profile -Source <来源>  本次使用其他 GitHub HTTPS 仓库或本地目录
     默认使用 GitHub 的 main 分支，-Source 仅对本次调用生效。profile.ps1 不参与更新。
-    根据 local.example.ps1 创建 local.ps1 或补齐缺少的空字段，不覆盖已有值。
+    根据 local.example.ps1 增删本机字段。新字段使用模板默认值，同名字段保留本机值。
+    -Check 和 -WhatIf 会显示新增和删除的字段名，不显示字段值。
     仅在调用时下载远程快照，不执行下载的脚本。更新后请重新打开终端。
     #>
     [CmdletBinding(SupportsShouldProcess)]
@@ -34,7 +35,7 @@ function Update-Profile {
         if ($sourceDir -isnot [IO.DirectoryInfo]) { throw '更新源必须是文件系统目录。' }
         if ($sourceDir.FullName.TrimEnd('\') -eq $targetDir) { throw '更新源与当前配置目录相同。' }
 
-        # 只解析字段名，不执行模板或本机脚本，也不重新序列化本机填写的值。
+        # 只解析哈希表，不执行模板或本机脚本。
         function Get-LocalTable($text, $name) {
             $errors = $null
             $ast = [Management.Automation.Language.Parser]::ParseInput($text, [ref]$null, [ref]$errors)
@@ -42,10 +43,11 @@ function Update-Profile {
                 $_ -is [Management.Automation.Language.AssignmentStatementAst] -and
                 $_.Left.Extent.Text -eq '$PowerShellLocal' -and $_.Operator -eq 'Equals'
             })
-            $table = $assignments[0].Right.Expression
-            if ($errors -or $assignments.Count -ne 1 -or $table -isnot [Management.Automation.Language.HashtableAst]) {
+            if ($errors -or $assignments.Count -ne 1 -or
+                $assignments[0].Right.Expression -isnot [Management.Automation.Language.HashtableAst]) {
                 throw "无法识别 $name 中的 `$PowerShellLocal = @{ ... }，未写入任何文件。"
             }
+            $table = $assignments[0].Right.Expression
             foreach ($pair in $table.KeyValuePairs) {
                 if ($pair.Item1 -isnot [Management.Automation.Language.StringConstantExpressionAst]) {
                     throw "$name 包含动态字段名，无法安全合并。"
@@ -54,7 +56,31 @@ function Update-Profile {
             return $table
         }
 
-        # 先验证整个批次。local.ps1 只读取本机副本，更新源仅提供空白模板。
+        # 仅接受静态默认值。字符串重新加引号，避免把模板中的命令写进本机配置。
+        function Get-LocalDefaults($template) {
+            $defaults = [ordered]@{}
+            foreach ($pair in $template.KeyValuePairs) {
+                $key = $pair.Item1.Value
+                $literal = $pair.Item2.Extent.Text
+                if ($key -notmatch '\A[a-z_][a-z0-9_]*\z') { throw '模板字段名只能使用字母、数字和下划线，不能以数字开头。' }
+                if ($key -match 'password|passwd|passphrase|pwd|secret|token|api_?key' -and $literal -ne '$null') {
+                    throw "敏感字段 $key 的默认值必须为 `$null。"
+                }
+                if ($literal -match '^\$(null|true|false)$|^-?[0-9]+(\.[0-9]+)?$') {
+                    $defaults[$key] = $literal
+                } elseif ($pair.Item2.PipelineElements.Count -eq 1 -and
+                    $pair.Item2.PipelineElements[0].Expression -is [Management.Automation.Language.StringConstantExpressionAst] -and
+                    $pair.Item2.PipelineElements[0].Expression.Extent.Text -ceq $literal) {
+                    $value = $pair.Item2.PipelineElements[0].Expression.Value
+                    $defaults[$key] = "'" + [Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($value) + "'"
+                } else {
+                    throw "模板字段 $key 只支持静态字符串、数字、布尔值或 `$null。"
+                }
+            }
+            return $defaults
+        }
+
+        # 先验证整个批次。local.ps1 只读取本机副本，更新源仅提供模板。
         $files = @(
             'Scripts\eza-theme.ps1'
             'Scripts\yazi-theme.ps1'
@@ -74,24 +100,46 @@ function Update-Profile {
             if ([IO.File]::Exists($dst)) { $old = [IO.File]::ReadAllBytes($dst) }
 
             if ($file -eq 'local.ps1') {
-                $template = Get-LocalTable $text $sourceName
+                $defaults = Get-LocalDefaults (Get-LocalTable $text $sourceName)
                 $local = if ($null -eq $old) { "`$PowerShellLocal = @{`r`n}`r`n" } else { $utf8.GetString($old) }
                 $body = $local.TrimStart([char]0xFEFF)
                 $table = Get-LocalTable $body $file
                 $keys = @($table.KeyValuePairs | ForEach-Object { $_.Item1.Value })
                 $newline = if ($body.Contains("`r`n")) { "`r`n" } else { "`n" }
-                $add = foreach ($pair in $template.KeyValuePairs) {
-                    $key = $pair.Item1.Value
-                    if ($key -notmatch '^[a-zA-Z_][a-zA-Z0-9_]*$' -or $pair.Item2.Extent.Text -notin "''", '""') {
-                        throw "模板字段必须使用简单名称且值为空字符串。"
-                    }
-                    if ($key -notin $keys) { "    $key = ''" }
-                }
+                $add = @($defaults.psbase.Keys | Where-Object { $_ -notin $keys })
+                $remove = @($keys | Where-Object { -not $defaults.Contains($_) })
+                $bom = $local.Length - $body.Length
                 if ($add) {
-                    # 在原哈希表的右括号前插入，保留 BOM、换行、注释及其他本机代码。
-                    $offset = $local.Length - $body.Length + $table.Extent.EndOffset - 1
+                    $lines = foreach ($key in $add) { "    $key = $($defaults[$key])" }
+                    $offset = $bom + $table.Extent.EndOffset - 1
                     $prefix = if ($local[$offset - 1] -ne "`n") { $newline } else { '' }
-                    $local = $local.Insert($offset, $prefix + ($add -join $newline) + $newline)
+                    $local = $local.Insert($offset, $prefix + ($lines -join $newline) + $newline)
+                }
+
+                # 从后往前删除多余的键值对，避免位置偏移。保留同名字段的原文和表外函数。
+                for ($i = $table.KeyValuePairs.Count - 1; $i -ge 0; $i--) {
+                    $pair = $table.KeyValuePairs[$i]
+                    if ($pair.Item1.Value -notin $remove) { continue }
+                    $start = $bom + $pair.Item1.Extent.StartOffset
+                    $end = $bom + $pair.Item2.Extent.EndOffset
+                    $line = $local.LastIndexOf("`n", $start) + 1
+                    $tail = $local.Substring($end)
+                    if ($local.Substring($line, $start - $line).Trim() -eq '' -and $tail -match '^[ \t]*;?[ \t]*\r?\n') {
+                        $start = $line
+                        $end += $Matches[0].Length
+                    } elseif ($tail -match '^[ \t]*;[ \t]*') {
+                        $end += $Matches[0].Length
+                    }
+                    $local = $local.Remove($start, $end - $start)
+                }
+                if ($add.Count -or $remove.Count) {
+                    $merged = Get-LocalTable $local.TrimStart([char]0xFEFF) $file
+                    $names = @($merged.KeyValuePairs | ForEach-Object { $_.Item1.Value })
+                    if ($names.Count -ne $defaults.psbase.Count -or @($names | Where-Object { -not $defaults.Contains($_) }).Count) {
+                        throw '合并后的本机字段与模板不一致，未写入任何文件。'
+                    }
+                    if ($add.Count) { Write-Host "local.ps1 待新增字段 $($add -join '、')" }
+                    if ($remove.Count) { Write-Host "local.ps1 待删除字段 $($remove -join '、')" }
                 }
                 $bytes = $utf8.GetBytes($local)
             } else {

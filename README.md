@@ -58,12 +58,35 @@ Update-Profile -Source .   # 在本地仓库根目录测试尚未推送的改动
 
 ## 本机设置
 
-仓库只保存空白模板 [local.example.ps1](local.example.ps1)。首次运行新版 `Update-Profile` 时，如果主配置旁没有 `local.ps1`，会按模板创建。旧版更新命令只同步脚本，升级后请重新打开终端，再运行一次 `Update-Profile` 补齐本机设置。
+仓库只保存 [local.example.ps1](local.example.ps1) 中的字段名和公开默认值。首次更新会在主配置旁创建 `local.ps1`。PPPoE 连接名 `PppoeName` 默认为 `'HIT'`。已有的空值会保留，使用时可以传入 `-Name`。
 
-在本机 `local.ps1` 的 `$PowerShellLocal` 哈希表中填写 PPPoE 连接名 `PppoeName`。留空时请在拨号时传入 `-Name`。本机专用函数可以放在哈希表之后，更新时会保留。
+更新只同步 `$PowerShellLocal` 哈希表中的字段。字段名匹配时忽略大小写。
 
-新增设置时，在模板中加入值为 `''` 的字段。更新只追加缺少的字段，保留已有值、注释和自定义字段。模板删除或改名不会删除旧字段或迁移其值。使用 UTF-8 保存本机文件，字段名使用静态文本。`-Check` 和 `-WhatIf` 可预览变动，不写入配置。
+| 字段位置 | 更新结果 |
+| --- | --- |
+| 仅模板中有 | 添加字段并写入模板默认值 |
+| 两边都有 | 保留本机字段名和原值，包括 `''`、`$null` 和 `$false` |
+| 仅本机有 | 删除该字段及其值 |
 
-`proxy` 将当前进程的 HTTP 和 HTTPS 代理设为 `http://127.0.0.1:7897`，`unproxy` 清除这两个环境变量。旧的 `ProxyUrl` 字段会保留，主配置不再读取它。
+**改名会删除旧字段并按默认值新增字段。** 先运行 `Update-Profile -Check` 或 `Update-Profile -WhatIf` 查看待增删的字段名，必要时自行迁移旧值。私有函数和其他本机变量放在哈希表之外，更新时会保留。
+
+使用 UTF-8 保存文件。模板字段名使用字母、数字和下划线，不能以数字开头。默认值支持静态字符串、数字、布尔值和 `$null`。密码、令牌等敏感字段只能用 `$null` 作默认值，切勿提交实际凭据。
+
+`proxy` 将当前进程的 HTTP 和 HTTPS 代理设为 `http://127.0.0.1:7897`，`unproxy` 清除这两个环境变量。更新时会删除旧的 `ProxyUrl` 字段。
 
 `local.ps1` 与 `profile.ps1` 均由 Git 忽略。更新不改动 Mamba 初始化、Scoop 配置或主题文件。
+
+### 从只支持空字符串的旧版升级
+
+如果旧版提示模板字段的值必须为空字符串，请先单独升级更新脚本。以下命令适用于按首次安装步骤克隆的独立仓库。检查文件并确认复制后，预览字段变化，再执行更新。
+
+```powershell
+$target = Split-Path -Parent $PROFILE.CurrentUserCurrentHost
+$repo = Join-Path (Split-Path -Parent $target) 'PowerShell-Source'
+git -C $repo pull --ff-only origin main
+if ($LASTEXITCODE) { throw '拉取失败' }
+Copy-Item -LiteralPath "$repo\Scripts\update-profile.ps1" -Destination "$target\Scripts" -Confirm
+. "$target\Scripts\update-profile.ps1"
+Update-Profile -WhatIf
+Update-Profile -Confirm
+```

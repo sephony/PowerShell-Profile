@@ -1,3 +1,3 @@
 $PowerShellLocal = @{
-    PppoeName = ''
+    PppoeName = 'HIT'
 }
