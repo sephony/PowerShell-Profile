@@ -7,18 +7,17 @@ function Update-Profile {
     Update-Profile -WhatIf         预览写入范围
     Update-Profile -Confirm        写入前统一确认
     Update-Profile -Source <来源>  本次使用其他 GitHub HTTPS 仓库或本地目录
-    可用 local.ps1 的 ProfileSource 覆盖默认仓库。profile.ps1 不参与更新。
+    默认使用 GitHub 的 main 分支，-Source 仅对本次调用生效。profile.ps1 不参与更新。
     根据 local.example.ps1 创建 local.ps1 或补齐缺少的空字段，不覆盖已有值。
     仅在调用时下载远程快照，不执行下载的脚本。更新后请重新打开终端。
     #>
     [CmdletBinding(SupportsShouldProcess)]
     param(
-        [string]$Source = $PowerShellLocal.ProfileSource,
+        [string]$Source = 'https://github.com/sephony/PowerShell-Profile.git',
         [switch]$Check
     )
 
     $ErrorActionPreference = 'Stop'
-    if ([string]::IsNullOrWhiteSpace($Source)) { $Source = 'https://github.com/sephony/PowerShell-Profile.git' }
     $targetDir = Split-Path -Parent $PSScriptRoot
     $snapshot = $null
     try {

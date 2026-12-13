@@ -1,5 +1,4 @@
 $PowerShellLocal = @{
     PppoeName = ''
     ZoteroServer = ''
-    ProfileSource = ''
 }

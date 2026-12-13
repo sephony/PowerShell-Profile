@@ -44,6 +44,8 @@ ya pkg add yazi-rs/flavors:catppuccin-latte melindachang/kanagawa-paper
 
 ## 更新
 
+默认从 [GitHub 仓库](https://github.com/sephony/PowerShell-Profile) 的 main 分支更新。`-Source` 可临时指定本地目录或其他 GitHub HTTPS 仓库，仅对本次调用生效。
+
 ```powershell
 Update-Profile -Check      # 列出与 GitHub main 分支不同的文件
 Update-Profile -WhatIf     # 预览写入范围
@@ -64,7 +66,6 @@ Update-Profile -Source .   # 在本地仓库根目录测试尚未推送的改动
 | --- | --- |
 | `PppoeName` | 使用 `pppoe` 时需传入 `-Name` |
 | `ZoteroServer` | 运行翻译服务时自动查找包含 `server.py` 的目录 |
-| `ProfileSource` | 使用默认 GitHub 仓库 |
 
 新增设置时，在模板中加入值为 `''` 的字段。更新只追加缺少的字段，保留已有值、注释和自定义字段。模板删除或改名不会删除旧字段或迁移其值。使用 UTF-8 保存本机文件，字段名使用静态文本。`-Check` 和 `-WhatIf` 可预览变动，不写入配置。
 
