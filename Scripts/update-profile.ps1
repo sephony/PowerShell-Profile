@@ -7,7 +7,8 @@ function Update-Profile {
     Update-Profile -WhatIf         预览写入范围
     Update-Profile -Confirm        写入前统一确认
     Update-Profile -Source <来源>  本次使用其他 GitHub HTTPS 仓库或本地目录
-    可用 local.ps1 的 ProfileSource 覆盖默认仓库。不会更新 profile.ps1 或 local.ps1。
+    可用 local.ps1 的 ProfileSource 覆盖默认仓库。profile.ps1 不参与更新。
+    根据 local.example.ps1 创建 local.ps1 或补齐缺少的空字段，不覆盖已有值。
     仅在调用时下载远程快照，不执行下载的脚本。更新后请重新打开终端。
     #>
     [CmdletBinding(SupportsShouldProcess)]
@@ -21,7 +22,7 @@ function Update-Profile {
     $targetDir = Split-Path -Parent $PSScriptRoot
     $snapshot = $null
     try {
-        # 临时浅克隆保证四个文件来自同一提交，不修改本机开发仓库。
+        # 临时浅克隆保证脚本和模板来自同一提交，不修改本机开发仓库。
         if ($Source -match '^https://github\.com/[\w.-]+/[\w.-]+/?$') {
             $snapshot = [IO.Directory]::CreateTempSubdirectory('ps-profile-')
             git.exe -c core.symlinks=false clone --quiet --depth 1 --single-branch --branch main -- $Source $snapshot.FullName
@@ -34,29 +35,73 @@ function Update-Profile {
         if ($sourceDir -isnot [IO.DirectoryInfo]) { throw '更新源必须是文件系统目录。' }
         if ($sourceDir.FullName.TrimEnd('\') -eq $targetDir) { throw '更新源与当前配置目录相同。' }
 
-        # 明确列出受管文件，忽略本机配置和其他脚本。先验证整个批次，不在检查阶段写入。
+        # 只解析字段名，不执行模板或本机脚本，也不重新序列化本机填写的值。
+        function Get-LocalTable($text, $name) {
+            $errors = $null
+            $ast = [Management.Automation.Language.Parser]::ParseInput($text, [ref]$null, [ref]$errors)
+            $assignments = @($ast.EndBlock.Statements | Where-Object {
+                $_ -is [Management.Automation.Language.AssignmentStatementAst] -and
+                $_.Left.Extent.Text -eq '$PowerShellLocal' -and $_.Operator -eq 'Equals'
+            })
+            $table = $assignments[0].Right.Expression
+            if ($errors -or $assignments.Count -ne 1 -or $table -isnot [Management.Automation.Language.HashtableAst]) {
+                throw "无法识别 $name 中的 `$PowerShellLocal = @{ ... }，未写入任何文件。"
+            }
+            foreach ($pair in $table.KeyValuePairs) {
+                if ($pair.Item1 -isnot [Management.Automation.Language.StringConstantExpressionAst]) {
+                    throw "$name 包含动态字段名，无法安全合并。"
+                }
+            }
+            return $table
+        }
+
+        # 先验证整个批次。local.ps1 只读取本机副本，更新源仅提供空白模板。
         $files = @(
             'Scripts\eza-theme.ps1'
             'Scripts\yazi-theme.ps1'
             'Scripts\update-profile.ps1'
             'Microsoft.PowerShell_profile.ps1'
+            'local.ps1'
         )
+        $utf8 = [Text.UTF8Encoding]::new($false, $true)
         $changes = foreach ($file in $files) {
-            $src = Join-Path $sourceDir.FullName $file
+            $sourceName = if ($file -eq 'local.ps1') { 'local.example.ps1' } else { $file }
+            $src = Join-Path $sourceDir.FullName $sourceName
             $dst = Join-Path $targetDir $file
-            if (-not [IO.File]::Exists($src)) { throw "更新源缺少 $file，未写入任何文件。" }
+            if (-not [IO.File]::Exists($src)) { throw "更新源缺少 $sourceName，未写入任何文件。" }
             $bytes = [IO.File]::ReadAllBytes($src)
-            $text = [Text.UTF8Encoding]::new($false, $true).GetString($bytes).TrimStart([char]0xFEFF)
-            $parseErrors = $null
-            $ast = [Management.Automation.Language.Parser]::ParseInput($text, [ref]$null, [ref]$parseErrors)
-            if ($parseErrors) { throw "$file 语法错误：$($parseErrors[0].Message)" }
-            if (-not $ast.EndBlock.Statements.Count) { throw "$file 缺少脚本内容。" }
-
+            $text = $utf8.GetString($bytes).TrimStart([char]0xFEFF)
             $old = $null
-            if ([IO.File]::Exists($dst)) {
-                $old = [IO.File]::ReadAllBytes($dst)
-                if ([Linq.Enumerable]::SequenceEqual($old, $bytes)) { continue }
+            if ([IO.File]::Exists($dst)) { $old = [IO.File]::ReadAllBytes($dst) }
+
+            if ($file -eq 'local.ps1') {
+                $template = Get-LocalTable $text $sourceName
+                $local = if ($null -eq $old) { "`$PowerShellLocal = @{`r`n}`r`n" } else { $utf8.GetString($old) }
+                $body = $local.TrimStart([char]0xFEFF)
+                $table = Get-LocalTable $body $file
+                $keys = @($table.KeyValuePairs | ForEach-Object { $_.Item1.Value })
+                $newline = if ($body.Contains("`r`n")) { "`r`n" } else { "`n" }
+                $add = foreach ($pair in $template.KeyValuePairs) {
+                    $key = $pair.Item1.Value
+                    if ($key -notmatch '^[a-zA-Z_][a-zA-Z0-9_]*$' -or $pair.Item2.Extent.Text -notin "''", '""') {
+                        throw "模板字段必须使用简单名称且值为空字符串。"
+                    }
+                    if ($key -notin $keys) { "    $key = ''" }
+                }
+                if ($add) {
+                    # 在原哈希表的右括号前插入，保留 BOM、换行、注释及其他本机代码。
+                    $offset = $local.Length - $body.Length + $table.Extent.EndOffset - 1
+                    $prefix = if ($local[$offset - 1] -ne "`n") { $newline } else { '' }
+                    $local = $local.Insert($offset, $prefix + ($add -join $newline) + $newline)
+                }
+                $bytes = $utf8.GetBytes($local)
+            } else {
+                $parseErrors = $null
+                $ast = [Management.Automation.Language.Parser]::ParseInput($text, [ref]$null, [ref]$parseErrors)
+                if ($parseErrors) { throw "$file 语法错误：$($parseErrors[0].Message)" }
+                if (-not $ast.EndBlock.Statements.Count) { throw "$file 缺少脚本内容。" }
             }
+            if ($null -ne $old -and [Linq.Enumerable]::SequenceEqual($old, $bytes)) { continue }
             [pscustomobject]@{ Name = $file; Path = $dst; Before = $old; After = $bytes }
         }
     } finally {

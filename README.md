@@ -52,16 +52,22 @@ Update-Profile             # 直接更新
 Update-Profile -Source .   # 在本地仓库根目录测试尚未推送的改动
 ```
 
-只在调用更新命令时获取快照。更新会替换运行目录中有差异的受管文件，包括未保存到仓库的本机修改。请在独立仓库中编辑、提交并推送到 main，更新后重新打开终端。
+只在调用更新命令时获取快照。更新会替换运行目录中有差异的主配置与 Scripts 下的三个指定脚本，包括尚未提交的修改。请在独立仓库中编辑、提交并推送到 main，更新后重新打开终端。
 
 ## 本机设置
 
-`profile.ps1` 和 `local.ps1` 由本机维护。更新仅涉及主配置与 Scripts 下的三个指定脚本，不会改动 Mamba 初始化、Scoop 配置或主题文件。按需在主配置旁创建 `local.ps1`，省略 ProfileSource 即使用默认仓库。
+仓库只保存空白模板 [local.example.ps1](local.example.ps1)。首次运行新版 `Update-Profile` 时，如果主配置旁没有 `local.ps1`，会按模板创建。旧版更新命令只同步脚本，升级后请重新打开终端，再运行一次 `Update-Profile` 补齐本机设置。
 
-```powershell
-$PowerShellLocal = @{
-    ProxyUrl     = ''
-    PppoeName    = ''
-    ZoteroServer = ''  # 留空自动检测，或指定包含 server.py 的目录
-}
-```
+在本机 `local.ps1` 的 `$PowerShellLocal` 哈希表中填写需要的值，保存后重新打开终端。
+
+| 字段 | 留空时的行为 |
+| --- | --- |
+| `PppoeName` | 使用 `pppoe` 时需传入 `-Name` |
+| `ZoteroServer` | 运行翻译服务时自动查找包含 `server.py` 的目录 |
+| `ProfileSource` | 使用默认 GitHub 仓库 |
+
+新增设置时，在模板中加入值为 `''` 的字段。更新只追加缺少的字段，保留已有值、注释和自定义字段。模板删除或改名不会删除旧字段或迁移其值。使用 UTF-8 保存本机文件，字段名使用静态文本。`-Check` 和 `-WhatIf` 可预览变动，不写入配置。
+
+`proxy` 将当前进程的 HTTP 和 HTTPS 代理设为 `http://127.0.0.1:7897`，`unproxy` 清除这两个环境变量。旧的 `ProxyUrl` 字段会保留，主配置不再读取它。
+
+`local.ps1` 与 `profile.ps1` 均由 Git 忽略。更新不改动 Mamba 初始化、Scoop 配置或主题文件。
