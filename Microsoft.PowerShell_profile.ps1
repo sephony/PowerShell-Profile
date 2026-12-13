@@ -241,9 +241,16 @@ if ($scoopTools.eza) {
     $themeCommands += 'eza-theme'
 }
 
-# Yazi 文件类型识别、退出后切换目录和主题命令。
+# Yazi 目录历史、文件类型识别、退出后切换目录和主题命令。
 if ($scoopTools.yazi) {
     $env:YAZI_CONFIG_HOME = "$env:SCOOP_DIR\config\yazi"
+
+    # 首次配置时让 Yazi 把访问过的目录写入 zoxide，保留已有的 init.lua。
+    if ($scoopTools.zoxide -and -not [IO.File]::Exists("$env:YAZI_CONFIG_HOME\init.lua")) {
+        $null = [IO.Directory]::CreateDirectory($env:YAZI_CONFIG_HOME)
+        'require("zoxide"):setup { update_db = true }' |
+            Out-File -LiteralPath "$env:YAZI_CONFIG_HOME\init.lua" -Encoding utf8NoBOM -NoClobber
+    }
 
     # Yazi 使用 Git for Windows 附带的 file.exe 识别文件类型。
     if ($scoopTools.git) {

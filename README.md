@@ -7,7 +7,7 @@ Windows 下的 PowerShell 7 控制台配置，集中管理 PSReadLine、Oh My Po
 在 PowerShell 7 中安装 Scoop。克隆本仓库和拉取更新需要 Git，无需登录 GitHub。先将仓库克隆到独立目录，检查文件后再安装。已有同名文件时请先备份。
 
 ```powershell
-scoop install git oh-my-posh zoxide fnm eza yazi uv
+scoop install git oh-my-posh zoxide fzf fnm eza yazi uv
 $target = Split-Path -Parent $PROFILE.CurrentUserCurrentHost
 $repo = Join-Path (Split-Path -Parent $target) 'PowerShell-Source'
 git clone https://github.com/sephony/PowerShell-Profile.git $repo
@@ -19,6 +19,16 @@ Update-Profile -Source $repo -Confirm
 ```
 
 重新打开终端。缺少 Git、Oh My Posh、zoxide、fnm、eza 或 Yazi 时，启动脚本会逐项警告并说明受影响的功能，继续加载其余配置。需要下载主题时可执行 `eza-theme install` 和 `yazi-theme install`。
+
+## Yazi 与 zoxide 共享目录历史
+
+同时安装 Yazi 和 zoxide 后，启动 PowerShell 会在缺少 `$env:SCOOP_DIR\config\yazi\init.lua` 时创建它。已有文件会保留。若已有配置，请在其中启用 [zoxide 插件](https://yazi-rs.github.io/docs/plugins/builtins/#zoxidelua) 的 `update_db` 选项。
+
+```lua
+require("zoxide"):setup { update_db = true }
+```
+
+在 Yazi 中切换目录后，可回到 PowerShell 用 `z 目录名` 跳转。安装 fzf 后，在 Yazi 按 `Shift+Z` 或在 PowerShell 运行 `zi` 即可搜索历史目录。目录记录只保存在本机。
 
 ## Yazi 主题
 
