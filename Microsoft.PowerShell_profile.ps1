@@ -1,6 +1,6 @@
 # PowerShell 7 控制台配置 | Microsoft.PowerShell_profile.ps1
 # 更新时只为 local.ps1 补齐缺少的字段，保留本机设置。profile.ps1 不参与更新。
-# 01 本机设置与更新    02 PSReadLine    03 Windows 命令    04–05 网络    06 Scoop    07 Zotero
+# 01 本机设置与更新    02 PSReadLine    03 Windows 命令    04–05 网络    06 Scoop
 
 # ----------------------------------------------------------------------------------------------------------------------
 #region 01 本机设置与配置更新
@@ -160,7 +160,7 @@ foreach ($package in @($scoopTools.Keys)) {
     if ([IO.File]::Exists($scoopTools[$package])) { continue }
 
     $impact = switch ($package) {
-        'git'        { '跳过 Yazi 的 file.exe 配置。若系统中也没有 Git，Update-Profile 无法从 GitHub 更新，eza-theme 无法安装或更新主题。' }
+        'git'        { '若系统中也没有 Git，Update-Profile 无法从 GitHub 更新。' }
         'oh-my-posh' { '未加载 Oh My Posh 提示符主题。' }
         'zoxide'     { '无法使用 z 和 zi 快速跳转目录。' }
         'fnm'        { '切换目录时不会自动切换 Node.js 版本。' }
@@ -280,36 +280,6 @@ if ($themeCommands.Count) {
             [System.Management.Automation.CompletionResult]::new($insert, $theme, 'ParameterValue', $theme)
         }
     }
-}
-
-#endregion
-
-# ----------------------------------------------------------------------------------------------------------------------
-#region 07 Zotero PDF 翻译服务
-
-function run-zotero-pdf2zh-server {
-    param([string]$ServerDir = $PowerShellLocal.ZoteroServer)
-
-    # 只在使用时查找。显式指定目录时不回退，避免启动其他安装副本。
-    if (-not $ServerDir) {
-        $keys = @(
-            'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Zotero*'
-            'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Zotero*'
-            'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\Zotero*'
-        )
-        $roots = @(Get-ItemProperty -Path $keys -ErrorAction Ignore |
-            Where-Object DisplayName -eq 'Zotero' | Select-Object -ExpandProperty InstallLocation -ErrorAction Ignore)
-        foreach ($root in $roots + @("$env:LOCALAPPDATA\Programs\Zotero", "$env:ProgramFiles\Zotero")) {
-            if ($root -and [IO.File]::Exists("$root\persist\zotero-pdf2zh\server\server.py")) {
-                $ServerDir = "$root\persist\zotero-pdf2zh\server"
-                break
-            }
-        }
-    }
-    if (-not $ServerDir -or -not [IO.File]::Exists("$ServerDir\server.py")) {
-        throw '未找到 server.py。请通过 -ServerDir 或 local.ps1 的 ZoteroServer 指定服务目录。'
-    }
-    uv run --directory $ServerDir python server.py
 }
 
 #endregion

@@ -1,4 +1,3 @@
 $PowerShellLocal = @{
     PppoeName = ''
-    ZoteroServer = ''
 }

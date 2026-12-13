@@ -60,12 +60,7 @@ Update-Profile -Source .   # 在本地仓库根目录测试尚未推送的改动
 
 仓库只保存空白模板 [local.example.ps1](local.example.ps1)。首次运行新版 `Update-Profile` 时，如果主配置旁没有 `local.ps1`，会按模板创建。旧版更新命令只同步脚本，升级后请重新打开终端，再运行一次 `Update-Profile` 补齐本机设置。
 
-在本机 `local.ps1` 的 `$PowerShellLocal` 哈希表中填写需要的值，保存后重新打开终端。
-
-| 字段 | 留空时的行为 |
-| --- | --- |
-| `PppoeName` | 使用 `pppoe` 时需传入 `-Name` |
-| `ZoteroServer` | 运行翻译服务时自动查找包含 `server.py` 的目录 |
+在本机 `local.ps1` 的 `$PowerShellLocal` 哈希表中填写 PPPoE 连接名 `PppoeName`。留空时请在拨号时传入 `-Name`。本机专用函数可以放在哈希表之后，更新时会保留。
 
 新增设置时，在模板中加入值为 `''` 的字段。更新只追加缺少的字段，保留已有值、注释和自定义字段。模板删除或改名不会删除旧字段或迁移其值。使用 UTF-8 保存本机文件，字段名使用静态文本。`-Check` 和 `-WhatIf` 可预览变动，不写入配置。
 
